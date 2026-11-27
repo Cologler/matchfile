@@ -81,6 +81,9 @@ def create_rule(value: object) -> Rule:
         return AnyRule(tuple(create_rule(item) for item in value))
 
     if isinstance(value, dict):
-        return AllRule(tuple(_create_named_rule(name, parameter) for name, parameter in value.items()))
+        rules = [_create_named_rule(name, parameter) for name, parameter in value.items()]
+        # Reject size mismatches before reading content, regardless of JSON field order.
+        rules.sort(key=lambda rule: not isinstance(rule, SizeRule))
+        return AllRule(tuple(rules))
 
     raise ValueError(f'Unsupported rule parameter type: {type(value).__name__}.')

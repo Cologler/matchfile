@@ -21,6 +21,7 @@ from matchfile.rules import AllRule, AnyRule, BoolRule, HashRule, Rule, SizeRule
         ({'sha256': 'SHA256-VALUE'}, AllRule((HashRule('sha256', 'SHA256-VALUE'),))),
         ({'sha1': 'x' * 32}, AllRule((HashRule('sha1', 'x' * 32),))),
         ({'size': 3, 'sha1': 'digest'}, AllRule((SizeRule(3), HashRule('sha1', 'digest')))),
+        ({'sha1': 'digest', 'size': 3}, AllRule((SizeRule(3), HashRule('sha1', 'digest')))),
         ([3, {'sha1': 'digest'}], AnyRule((SizeRule(3), AllRule((HashRule('sha1', 'digest'),))))),
         ([[3], [None]], AnyRule((AnyRule((SizeRule(3),)), AnyRule((BoolRule(True),))))),
     ],

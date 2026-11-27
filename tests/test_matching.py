@@ -12,7 +12,7 @@ from rich.console import Console
 from matchfile.config import RuleConfig, RuleEntry
 from matchfile.key_matching import KeyMatcher, MatchOptions, MatchPart, MatchWith
 from matchfile.matching import matches_file, matches_rule
-from matchfile.rules import AllRule, AnyRule, BoolRule, HashRule, Rule, SizeRule
+from matchfile.rules import AllRule, AnyRule, BoolRule, HashRule, Rule, SizeRule, create_rule
 
 MD5 = '900150983cd24fb0d6963f7d28e17f72'
 SHA1 = 'a9993e364706816aba3e25717850c26c9cd0d89d'
@@ -101,8 +101,16 @@ def test_hashes_shared_across_or_configs(sample_file: Path) -> None:
         open_file.assert_called_once_with(sample_file, 'rb')
 
 
-def test_size_mismatch_avoids_hash_read(sample_file: Path) -> None:
-    rule = AllRule((SizeRule(4), HashRule('sha1', SHA1)))
+@pytest.mark.parametrize(
+    'parameter',
+    [
+        {'size': 4, 'sha1': SHA1, 'md5': MD5},
+        {'sha1': SHA1, 'size': 4, 'md5': MD5},
+        {'sha1': SHA1, 'md5': MD5, 'size': 4},
+    ],
+)
+def test_size_mismatch_avoids_hash_read(sample_file: Path, parameter: dict[str, object]) -> None:
+    rule = create_rule(parameter)
 
     with patch.object(Path, 'open') as open_file:
         assert not matches_rule(sample_file, rule)
