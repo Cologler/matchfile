@@ -29,6 +29,17 @@ class MatchOptions:
     ignorecase: bool = False
 
 
+def _translate_glob(pattern: str) -> str:
+    source = glob.translate(pattern, recursive=True, include_hidden=True, seps='/')
+
+    if pattern.startswith('**/'):
+        # Match POSIX root-level paths (e.g. '/sample.txt') as well as nested and drive paths.
+        rooted = glob.translate(f'/{pattern}', recursive=True, include_hidden=True, seps='/')
+        return f'(?:{source}|{rooted})'
+
+    return source
+
+
 @dataclass(frozen=True)
 class KeyMatcher:
     pattern: str
@@ -44,7 +55,7 @@ class KeyMatcher:
                 source = self.pattern
             case MatchWith.GLOB:
                 # Match existing path strings consistently across operating systems.
-                source = glob.translate(self.pattern, recursive=True, include_hidden=True, seps='/')
+                source = _translate_glob(self.pattern)
             case MatchWith.WILDCARD:
                 source = fnmatch.translate(self.pattern)
             case _:

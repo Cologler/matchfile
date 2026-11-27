@@ -23,6 +23,18 @@ from matchfile.key_matching import KeyMatcher, MatchPart, MatchWith, match_text
         (MatchWith.GLOB, 'dir/*.txt', 'dir/sub/sample.txt', False, False),
         (MatchWith.GLOB, '**/*.txt', 'dir/sub/sample.txt', False, True),
         (MatchWith.GLOB, '**/*.txt', 'sample.txt', False, True),
+        (MatchWith.GLOB, '**/*.txt', '/sample.txt', False, True),
+        (MatchWith.GLOB, '**/*.txt', '/dir/sample.txt', False, True),
+        (MatchWith.GLOB, '**/*.txt', 'C:/sample.txt', False, True),
+        (MatchWith.GLOB, '**/*.txt', '/sample.bin', False, False),
+        (MatchWith.GLOB, '**/*.TXT', '/sample.txt', False, False),
+        (MatchWith.GLOB, '**/*.TXT', '/sample.txt', True, True),
+        (MatchWith.GLOB, '**/cache/*.tmp', '/cache/a.tmp', False, True),
+        (MatchWith.GLOB, '**/cache/*.tmp', '/data/cache/a.tmp', False, True),
+        (MatchWith.GLOB, '**/cache/*.tmp', '/mycache/a.tmp', False, False),
+        (MatchWith.GLOB, '**/cache/*.tmp', '/cache/sub/a.tmp', False, False),
+        (MatchWith.GLOB, '**/**/sample.txt', '/sample.txt', False, True),
+        (MatchWith.GLOB, '*.txt', '/sample.txt', False, False),
         (MatchWith.GLOB, '*.TXT', 'sample.txt', False, False),
         (MatchWith.GLOB, '*.TXT', 'sample.txt', True, True),
         (MatchWith.GLOB, '*', '.hidden', False, True),
@@ -70,3 +82,11 @@ def test_relative_path_becomes_absolute(tmp_path: Path, monkeypatch: pytest.Monk
 def test_names_without_extension(name: str, stem: str, ext: str) -> None:
     assert match_text(PurePosixPath(name), MatchPart.STEM) == stem
     assert match_text(PurePosixPath(name), MatchPart.EXT) == ext
+
+
+def test_path_glob_matches_posix_root_files() -> None:
+    txt_matcher = KeyMatcher('**/*.txt', MatchWith.GLOB)
+    cache_matcher = KeyMatcher('**/cache/*.tmp', MatchWith.GLOB)
+    assert txt_matcher.matches(match_text(PurePosixPath('/sample.txt'), MatchPart.PATH))
+    assert cache_matcher.matches(match_text(PurePosixPath('/cache/a.tmp'), MatchPart.PATH))
+    assert not cache_matcher.matches(match_text(PurePosixPath('/mycache/a.tmp'), MatchPart.PATH))
