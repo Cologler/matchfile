@@ -177,6 +177,8 @@ Every key in `rules` that matches a file contributes its content rule. Matching 
 
 A JSON object content rule requires all listed conditions to match. Supported keys are `size`, `md5`, `sha1`, and `sha256` (hash comparisons are case-insensitive; `{}` matches any selected file; `size` requires an integer and rejects JSON booleans):
 
+Hash values must contain exactly 32 (`md5`), 40 (`sha1`), or 64 (`sha256`) ASCII hexadecimal characters (`0-9`, `a-f`, `A-F`). This also applies to shorthand strings. Wrong lengths, whitespace, prefixes, and other characters are configuration errors (exit code `2`) detected before any matching or deletion.
+
 ```json
 {
     "rules": {

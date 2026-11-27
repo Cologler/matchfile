@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import hashlib
 from dataclasses import dataclass
+from string import hexdigits
 
 
 @dataclass(frozen=True)
@@ -46,6 +48,15 @@ def _legacy_hash_name(value: str) -> str:
     raise ValueError(f'Unsupported bare hash length: {len(value)}. Expected 32, 40, or 64 characters.')
 
 
+def _create_hash_rule(name: str, value: str) -> HashRule:
+    expected_length = hashlib.new(name).digest_size * 2
+
+    if len(value) != expected_length or any(character not in hexdigits for character in value):
+        raise ValueError(f"Rule '{name}' expects exactly {expected_length} hexadecimal characters (0-9, a-f, A-F).")
+
+    return HashRule(name, value)
+
+
 def _create_named_rule(name: str, value: object) -> Rule:
     if name == 'size':
         # JSON booleans are distinct from integer parameters in named rules.
@@ -58,7 +69,7 @@ def _create_named_rule(name: str, value: object) -> Rule:
         if not isinstance(value, str):
             raise ValueError(f"Rule '{name}' expects a string, got {type(value).__name__}.")
 
-        return HashRule(name, value)
+        return _create_hash_rule(name, value)
 
     raise ValueError(f'Unknown rule name: {name!r}.')
 
@@ -75,7 +86,7 @@ def create_rule(value: object) -> Rule:
 
     if isinstance(value, str):
         name = _legacy_hash_name(value)
-        return HashRule(name, value)
+        return _create_hash_rule(name, value)
 
     if isinstance(value, list):
         return AnyRule(tuple(create_rule(item) for item in value))

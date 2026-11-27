@@ -192,6 +192,10 @@ def test_delete_errors_do_not_stop_later_files(
         ({'unknown': None}, 'Unknown rule name'),
         ({'size': '3'}, 'expects an integer'),
         ({'sha1': None}, 'expects a string'),
+        ({'sha1': 'a' * 32}, 'expects exactly 40 hexadecimal characters'),
+        ({'md5': 'g' * 32}, 'expects exactly 32 hexadecimal characters'),
+        ('g' * 64, 'expects exactly 64 hexadecimal characters'),
+        ([None, {'sha256': 'g' * 64}], 'expects exactly 64 hexadecimal characters'),
         (3.0, 'Unsupported rule parameter type'),
         ([None, {'unknown': None}], 'Unknown rule name'),
     ],
@@ -478,16 +482,21 @@ def test_delete_failure_is_reported(tmp_path: Path) -> None:
     assert path.read_bytes() == b'abc'
 
 
-def test_delete_validates_all_configs_first(tmp_path: Path) -> None:
+@pytest.mark.parametrize('parameter', [{'unknown': None}, {'sha1': 'a' * 32}, {'md5': 'g' * 32}, [None, 'g' * 64]])
+def test_delete_validates_all_configs_first(tmp_path: Path, parameter: object) -> None:
     path = tmp_path / 'sample.txt'
     path.write_bytes(b'abc')
     first = tmp_path / 'first.json'
     second = tmp_path / 'second.json'
     _write_config(first, {path.name: None})
-    _write_config(second, {path.name: {'unknown': None}})
+    _write_config(second, {path.name: parameter})
 
-    with patch.object(Path, 'unlink', autospec=True) as unlink:
+    with (
+        patch('matchfile.cli.matches_file') as match_file,
+        patch.object(Path, 'unlink', autospec=True) as unlink,
+    ):
         result = CliRunner().invoke(app, ['-r', str(first), '-r', str(second), '--delete', str(path)])
+        match_file.assert_not_called()
         unlink.assert_not_called()
 
     assert result.exit_code == 2

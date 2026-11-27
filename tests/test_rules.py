@@ -16,13 +16,9 @@ from matchfile.rules import AllRule, AnyRule, BoolRule, HashRule, Rule, SizeRule
         ([], AnyRule(())),
         ({}, AllRule(())),
         ({'size': 3}, AllRule((SizeRule(3),))),
-        ({'md5': 'MD5-VALUE'}, AllRule((HashRule('md5', 'MD5-VALUE'),))),
-        ({'sha1': 'SHA1-VALUE'}, AllRule((HashRule('sha1', 'SHA1-VALUE'),))),
-        ({'sha256': 'SHA256-VALUE'}, AllRule((HashRule('sha256', 'SHA256-VALUE'),))),
-        ({'sha1': 'x' * 32}, AllRule((HashRule('sha1', 'x' * 32),))),
-        ({'size': 3, 'sha1': 'digest'}, AllRule((SizeRule(3), HashRule('sha1', 'digest')))),
-        ({'sha1': 'digest', 'size': 3}, AllRule((SizeRule(3), HashRule('sha1', 'digest')))),
-        ([3, {'sha1': 'digest'}], AnyRule((SizeRule(3), AllRule((HashRule('sha1', 'digest'),))))),
+        ({'size': 3, 'sha1': 'a' * 40}, AllRule((SizeRule(3), HashRule('sha1', 'a' * 40)))),
+        ({'sha1': 'a' * 40, 'size': 3}, AllRule((SizeRule(3), HashRule('sha1', 'a' * 40)))),
+        ([3, {'sha1': 'a' * 40}], AnyRule((SizeRule(3), AllRule((HashRule('sha1', 'a' * 40),))))),
         ([[3], [None]], AnyRule((AnyRule((SizeRule(3),)), AnyRule((BoolRule(True),))))),
     ],
 )
@@ -31,9 +27,53 @@ def test_create_rule(parameter: object, expected: Rule) -> None:
 
 
 @pytest.mark.parametrize(('length', 'name'), [(32, 'md5'), (40, 'sha1'), (64, 'sha256')])
-def test_legacy_string_conversion(length: int, name: str) -> None:
-    value = 'A' * length
-    assert create_rule(value) == HashRule(name, value)
+@pytest.mark.parametrize('characters', ['0123456789abcdef', '0123456789ABCDEF', 'aBcDeF'])
+@pytest.mark.parametrize('named', [False, True])
+def test_hash_conversion(length: int, name: str, characters: str, named: bool) -> None:
+    value = (characters * length)[:length]
+    expected = HashRule(name, value)
+    assert create_rule({name: value} if named else value) == (AllRule((expected,)) if named else expected)
+
+
+@pytest.mark.parametrize(('length', 'name'), [(32, 'md5'), (40, 'sha1'), (64, 'sha256')])
+@pytest.mark.parametrize('length_delta', [-1, 1])
+def test_invalid_named_hash_length(length: int, name: str, length_delta: int) -> None:
+    with pytest.raises(ValueError, match=f'expects exactly {length} hexadecimal characters'):
+        create_rule({name: 'a' * (length + length_delta)})
+
+
+@pytest.mark.parametrize(
+    ('name', 'length'),
+    [('md5', 40), ('md5', 64), ('sha1', 32), ('sha1', 64), ('sha256', 32), ('sha256', 40)],
+)
+def test_named_hash_length_must_match_algorithm(name: str, length: int) -> None:
+    with pytest.raises(ValueError, match='expects exactly'):
+        create_rule({name: 'a' * length})
+
+
+@pytest.mark.parametrize('name', ['md5', 'sha1', 'sha256'])
+def test_empty_named_hash_is_configuration_error(name: str) -> None:
+    with pytest.raises(ValueError, match='expects exactly'):
+        create_rule({name: ''})
+
+
+@pytest.mark.parametrize(('length', 'name'), [(32, 'md5'), (40, 'sha1'), (64, 'sha256')])
+@pytest.mark.parametrize('character', ['g', 'G', ' ', '\t', '\n', '\r', '\x00', '\u00e9', '\uff11', '\uff21'])
+@pytest.mark.parametrize('position', [0, -1])
+@pytest.mark.parametrize('named', [False, True])
+def test_invalid_hash_characters(length: int, name: str, character: str, position: int, named: bool) -> None:
+    characters = list('a' * length)
+    characters[position] = character
+    value = ''.join(characters)
+
+    with pytest.raises(ValueError, match=f'expects exactly {length} hexadecimal characters'):
+        create_rule({name: value} if named else value)
+
+
+@pytest.mark.parametrize('parameter', [[None, 'g' * 32], [None, {'sha1': 'a' * 32}], [[{'sha256': 'g' * 64}]]])
+def test_nested_invalid_hash_is_configuration_error(parameter: object) -> None:
+    with pytest.raises(ValueError, match='hexadecimal characters'):
+        create_rule(parameter)
 
 
 @pytest.mark.parametrize(
@@ -50,7 +90,7 @@ def test_invalid_bare_hash_is_configuration_error(parameter: object) -> None:
         {'unknown': None},
         {'': 3},
         {'SHA1': 'digest'},
-        {'sha1': 'digest', 'unknown': None},
+        {'sha1': 'a' * 40, 'unknown': None},
         [None, {'unknown': None}],
         [{'size': 3}, [{'unknown': 1}]],
     ],
