@@ -1,116 +1,37 @@
 # matchfile
 
-Match files against JSON rules using Python 3.15, uv, and Typer.
+Match, filter, scan, and optionally delete files against JSON rules combining filename or path patterns with file sizes and cryptographic hashes.
 
-## Usage
+- **Flexible target matching**: Match against filename, stem, extension, or full path using literal equality, regex, path-aware `glob`, or `wildcard` patterns.
+- **Fast content verification**: Check exact byte sizes and `md5`, `sha1`, or `sha256` digests. Size checks short-circuit before reading file data, and all required hashes are computed together in a single streaming pass.
+- **Pipeline & directory modes**: Use as a quiet single-file predicate, a `stdin` path filter, or a depth-limited directory scanner.
+- **Safe deletion**: Verify rules before deleting with `--delete`, skipping directory symlinks and Windows junctions during traversal.
 
-Synchronize the environment with `uv sync --group dev`. Use `uv run matchfile` inside the project.
+## Installation
 
-```bash
-ls | matchfile -r rule.json | other-command
+Requires Python 3.15 or later.
 
-if matchfile -r rule.json file; then
-    echo "Matched"
-fi
-
-matchfile -r first.json --rule second.json file
-```
-
-With a FILE argument, the command acts as a quiet predicate. Without FILE, it
-reads newline-delimited paths from stdin and writes only matching paths to stdout,
-preserving their order and spelling. Relative input paths use the current directory.
-Blank input lines, directories, and missing paths in stdin are skipped.
-
-Use `--abspath` to convert output paths to absolute paths using native path
-separators, without resolving symlinks. This applies to stdin filtering,
-directory scanning, and `Deleted: <path>` messages. A single file predicate
-remains quiet unless `--delete` is also used.
+Install from GitHub:
 
 ```bash
-matchfile -r rule.json -s --abspath ./downloads
+uv tool install git+https://github.com/Cologler/matchfile
 ```
 
-Pass multiple rule files by repeating `--rule` or `-r`. They are combined with OR.
-All configuration files are loaded and patterns compiled before matching.
-
-Default exit codes:
-
-- `0`: the file matched, or at least one stdin path matched.
-- `1`: no files matched.
-- `2`: invalid arguments, invalid configuration, or a file read/deletion error.
-
-Use `--exit-zero` to return 0 when a completed run finds no matches. This
-applies to file predicates, stdin filtering, scanning, and deletion mode.
-Arguments, configuration, read, traversal, and deletion errors still return 2.
-The option changes only the exit code; it does not change stdout or stderr.
-
-File matching and deletion errors are reported on stderr without stopping later
-files. After all input files have been processed, any such error makes the command
-return 2, even if other files matched or `--exit-zero` is set. Directory enumeration
-errors still stop traversal and return 2.
+Or install from a local checkout:
 
 ```bash
-matchfile -r rule.json -s --exit-zero ./downloads
+uv tool install .
 ```
 
-Hash progress is shown on stderr when it is a terminal, keeping stdout usable in
-pipelines. Size-only rules do not display progress.
-
-## Directory Scanning
-
-Use `--scan` / `-s` with a directory PATH to print matching files relative to
-that directory. Output uses `/` separators, without the scan-root prefix.
-Scanning does not consume stdin and requires an explicit directory argument.
+Or run directly inside the project checkout:
 
 ```bash
-matchfile -r rule.json -s ./downloads
-matchfile -r rule.json -s -R ./downloads
-matchfile -r rule.json -s --max-depth 2 ./downloads
+uv run matchfile --help
 ```
 
-By default, only files directly inside PATH are scanned. `--recursive` / `-R`
-enables all subdirectory levels. `--max-depth N` enables traversal up to N
-subdirectory levels, even without `--recursive`:
+## Quick Start
 
-- `0`: only files directly inside PATH.
-- `1`: also include files directly inside immediate subdirectories.
-- `2`: also include files two subdirectories below PATH.
-
-An explicit depth limit takes precedence over `--recursive`. Recursion options
-require `--scan`; negative depths are rejected. Discovered directory symlinks and
-Windows junctions are not traversed, avoiding cycles. Hidden files are included.
-
-Rules match each discovered file normally, so `match_part: "path"` still uses
-the absolute path even though stdout contains relative paths. Files are emitted
-in traversal order without sorting. Default exit codes remain 0 for any match, 1 for
-no matches, and 2 for configuration, traversal, file-read, or deletion errors.
-
-## Delete Matching Files
-
-Add `--delete` to delete a file only after its content rule matches.
-This option works with a file argument, stdin paths, and directory scanning:
-
-```bash
-matchfile -r rule.json --delete file
-ls | matchfile -r rule.json --delete
-matchfile -r rule.json -s -R --delete ./downloads
-```
-
-Deletion mode writes `Deleted: <path>` to stdout only after each successful
-deletion, including when a single file argument is used. Scanning uses paths
-relative to the scan root; stdin uses the input path spelling. Without
-`--delete`, the existing predicate and path-only output modes remain in effect.
-
-Unmatched files and directories are kept. Recursion depth still limits which
-files are considered. All rule files are validated before deletion starts.
-A deletion failure is reported on stderr, and processing continues with later
-files. The command returns exit code 2 after processing finishes; earlier
-successful deletions remain completed.
-
-## Configuration
-
-A rule file contains a required `rules` mapping and optional `config` settings.
-The old flat filename-to-rule format is no longer accepted.
+Create a `rule.json` file:
 
 ```json
 {
@@ -120,52 +41,141 @@ The old flat filename-to-rule format is no longer accepted.
         "ignorecase": true
     },
     "rules": {
-        "*.txt": {"size": 3},
+        "*.txt": { "size": 3 },
         "readme.*": null
     }
 }
 ```
 
-Settings apply to every key in that file. Missing settings default to
-`match_part: "name"`, `match_with: "equal"`, and `ignorecase: false`.
+Use it as a predicate, a pipeline filter, or a directory scanner:
 
-For `/data/archive.tar.gz`, the supported `match_part` values select:
+```bash
+# 1. Test a single file quietly (check exit code)
+if matchfile -r rule.json sample.txt; then
+    echo "Matched"
+fi
 
-| Value | Selected text |
+# 2. Filter newline-delimited paths from stdin
+ls | matchfile -r rule.json | other-command
+
+# 3. Scan a directory (recursively up to 2 levels)
+matchfile -r rule.json -s --max-depth 2 ./downloads
+```
+
+## Usage & Modes
+
+`matchfile` operates in one of three input modes depending on `PATH` and `--scan`:
+
+1. **Single-file predicate (`matchfile -r rule.json PATH`)**: Tests `PATH` quietly with no stdout unless `--delete` is enabled.
+2. **Stdin pipeline (`matchfile -r rule.json`)**: When `PATH` is omitted, reads newline-delimited paths from `stdin` and prints matching paths in their original order and spelling. Running without `PATH` when `stdin` is an interactive terminal (TTY) exits with code `2`.
+3. **Directory scanning (`matchfile -r rule.json -s PATH`)**: Scans directory `PATH` and prints matching file paths relative to `PATH` using `/` separators (without the `PATH` prefix). Does not read `stdin`.
+
+Pass multiple rule files by repeating `-r` / `--rule`; rules across all files are combined with OR.
+
+### Input & Output Matrix
+
+| Input mode | Default stdout | `--abspath` | `--delete` | `--delete --abspath` |
+| --- | --- | --- | --- | --- |
+| `PATH` (file) | *(quiet)* | *(quiet)* | `Deleted: <path>` | `Deleted: <abs-path>` |
+| `stdin` | `<input-line>` | `<abs-path>` | `Deleted: <input-line>` | `Deleted: <abs-path>` |
+| `--scan PATH` | `<rel-path>` (`/`) | `<abs-path>` | `Deleted: <rel-path>` (`/`) | `Deleted: <abs-path>` |
+
+### Mode Details
+
+- **Stdin filtering**: Trailing `\r` and `\n` characters are stripped per line. Blank lines, directories, and missing paths are skipped. Relative input paths are resolved against the current working directory.
+- **Absolute output (`--abspath`)**: Converts emitted paths (including `Deleted: <path>` lines) to absolute paths with native OS separators without resolving symlinks.
+- **Directory scanning (`--scan` / `-s`)**:
+  - Scans only direct files in `PATH` by default (`--max-depth 0`).
+  - `--recursive` / `-R` scans all subdirectory levels.
+  - `--max-depth N` limits traversal to `N` subdirectory levels (`0` = direct files only, `1` = direct files + immediate subdirectories, etc.) and takes precedence over `--recursive`.
+  - `--recursive` and `--max-depth` require `--scan`; negative depths are rejected.
+  - Hidden files are included, and matches are emitted in traversal order without sorting.
+  - Directory symlinks and Windows junctions are not traversed, preventing cycles. Symlinks pointing to files are matched as files, and `--delete` removes the symlink itself rather than its target.
+- **Deletion (`--delete`)**: Deletes a file only after its content rule matches, leaving unmatched files and directories untouched.
+- **Progress output**: Hash progress is displayed on `stderr` only when `stderr` is a terminal, keeping `stdout` clean for pipelines. Size-only rules do not display progress.
+
+## CLI Reference
+
+| Option / Argument | Default | Description |
+| --- | --- | --- |
+| `PATH` | *(none)* | File to test, or directory with `--scan`. Omit to read paths from `stdin`. |
+| `-r`, `--rule` | *(required)* | Path to a JSON rule file. Repeat to combine multiple rule files with OR. |
+| `-s`, `--scan` | `false` | Scan directory `PATH` and print relative matching paths. |
+| `-R`, `--recursive` | `false` | Scan all subdirectory levels (requires `--scan`). |
+| `--max-depth` | *(none)* | Scan at most `N` (`>= 0`) subdirectory levels; overrides `-R` (requires `--scan`). |
+| `--delete` | `false` | Delete matching files after verification and print `Deleted: <path>`. |
+| `--exit-zero` | `false` | Exit with `0` when no files match; errors still exit with `2`. |
+| `--abspath` | `false` | Convert output paths to absolute paths using native separators (without resolving symlinks). |
+
+## Exit Codes & Error Handling
+
+| Exit Code | Meaning |
 | --- | --- |
-| `name` | `archive.tar.gz` |
-| `path` | Absolute path using `/` separators |
-| `stem` | `archive.tar` |
-| `ext` | `.gz` |
+| `0` | At least one file matched (file, `stdin`, or `--scan` mode), or no matches found with `--exit-zero`. |
+| `1` | Completed normally with no matches (unless `--exit-zero` is set). |
+| `2` | Invalid arguments, invalid rule configuration, directory traversal error, or any file read/deletion error. |
 
-Relative paths are made absolute for `path` matching without resolving symlinks.
-Extension matching includes the leading dot; a filename without an extension
-has an empty extension.
+- All rule files are loaded, validated, and compiled before any matching or deletion begins.
+- If reading or deleting an individual file fails, the error is written to `stderr` and processing continues for remaining files. Any per-file error causes the command to exit with `2` after all files finish, even if other files matched or `--exit-zero` is set. Earlier successful deletions remain completed.
+- Directory enumeration errors stop traversal immediately and exit with `2`.
 
-Supported `match_with` values:
+## Rule File Format
 
-- `equal`: compare the entire selected text literally.
-- `regex`: match the entire selected text with a regular expression.
-- `glob`: path-aware wildcards. `*` does not cross `/`; `**` can span
-  directories. Wildcards also match names beginning with a dot.
-- `wildcard`: string wildcards (`*`, `?`, `[abc]`, `[!abc]`);
-  `*` can cross `/`.
+A rule file is a JSON object with a required `rules` object and an optional `config` object:
 
-For example, `*.txt` matches `dir/sample.txt` in `wildcard` mode, but not
-in `glob` mode. Use `**/*.txt` for the latter. Path patterns use `/`
-even on Windows. Case sensitivity is always controlled by `ignorecase`,
-independently of operating-system defaults.
+```json
+{
+    "config": {
+        "match_part": "name",
+        "match_with": "glob",
+        "ignorecase": true
+    },
+    "rules": {
+        "*.txt": { "size": 3 },
+        "readme.*": null
+    }
+}
+```
 
-Unknown configuration fields, unknown option values, incorrect types, and
-invalid regular expressions are configuration errors and exit with code 2.
+### `config` Options
 
-## Content Rules
+Settings in `config` apply to every key in that file's `rules` object. Unknown fields, invalid option values, wrong types, or invalid regular expressions exit with code `2`.
 
-Every matching key contributes its content rule. Those rules are combined with
-OR, including matches from different configuration files.
+| Option | Default | Description |
+| --- | --- | --- |
+| `match_part` | `"name"` | Portion of the file path tested against each rule key (`name`, `path`, `stem`, `ext`). |
+| `match_with` | `"equal"` | How each rule key is matched (`equal`, `regex`, `glob`, `wildcard`). |
+| `ignorecase` | `false` | Case-insensitive key matching, independent of OS defaults. |
 
-A dictionary content rule combines its named rules with AND. Supported names
-are `size` (bytes), `md5`, `sha1`, and `sha256`:
+#### `match_part` Values
+
+For `/data/archive.tar.gz`:
+
+| Value | Selected text | Notes |
+| --- | --- | --- |
+| `name` | `archive.tar.gz` | Filename with extension. |
+| `path` | `/data/archive.tar.gz` | Absolute path using `/` separators; relative paths are made absolute without resolving symlinks. |
+| `stem` | `archive.tar` | Filename without its final suffix. |
+| `ext` | `.gz` | Final suffix including the leading `.` (empty string `""` if none). |
+
+#### `match_with` Values
+
+| Value | Behavior |
+| --- | --- |
+| `equal` | Exact full-string comparison against the selected text. |
+| `regex` | Full-string regular expression match (`fullmatch`) against the selected text. |
+| `glob` | Path-aware wildcards (`/` separators even on Windows). `*` does not cross `/`; `**` spans directories; matches names starting with `.`. |
+| `wildcard` | String wildcards (`*`, `?`, `[abc]`, `[!abc]`); `*` can cross `/`. |
+
+For example, `*.txt` matches `dir/sample.txt` in `wildcard` mode, but not in `glob` mode (use `**/*.txt` for `glob`).
+
+### Content Rules
+
+Every key in `rules` that matches a file contributes its content rule. Matching rules—including across multiple `-r` files—are combined with OR. If no key matches the file, the file does not match.
+
+#### Object Rules (AND)
+
+A JSON object content rule requires all listed conditions to match. Supported keys are `size`, `md5`, `sha1`, and `sha256` (hash comparisons are case-insensitive; `{}` matches any selected file; `size` requires an integer and rejects JSON booleans):
 
 ```json
 {
@@ -180,26 +190,35 @@ are `size` (bytes), `md5`, `sha1`, and `sha256`:
 }
 ```
 
-An empty dictionary content rule matches any selected file. Unknown rule names
-and invalid parameter types raise ValueError during parsing and exit with code 2.
-The named `size` rule requires an integer; a JSON boolean is not accepted.
+#### Shorthand & Array Rules
 
-Shorthand content rules remain supported:
+| Rule value | Behavior |
+| --- | --- |
+| `null` | Matches any content for files selected by the key. |
+| Integer | Matches exact file size in bytes. |
+| String (32, 40, or 64 chars) | Matches `md5`, `sha1`, or `sha256` hex digest respectively (case-insensitive). Other lengths are configuration errors. |
+| Array | Matches if any element rule matches (OR). May contain objects and nested arrays; `[]` never matches. |
 
-- `null`: match any content.
-- Integer: match the file size in bytes.
-- String of length 32, 40, or 64: match MD5, SHA1, or SHA256 respectively.
-  Other string lengths are configuration errors and exit with code 2.
-- Array: match any contained rule (OR); arrays may contain dictionaries and
-  nested arrays. An empty array never matches.
+Example combining path globbing, object rules, and array OR rules:
 
-Hash comparisons ignore letter case. For compatibility with cleanup-ads.py,
-standalone JSON `true` and `false` content rules act as sizes 1 and 0 respectively.
-A file for which no keys match never matches, unlike a selected `null` rule.
-
-All hash algorithms needed for the selected content rules are calculated together
-during one streaming read, even across overlapping keys and multiple configurations.
-Size checks can short-circuit before reading file contents.
+```json
+{
+    "config": {
+        "match_part": "path",
+        "match_with": "glob"
+    },
+    "rules": {
+        "**/cache/*.tmp": null,
+        "**/downloads/*.bin": [
+            { "size": 0 },
+            {
+                "size": 3,
+                "sha256": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+            }
+        ]
+    }
+}
+```
 
 ## Development
 
@@ -208,8 +227,6 @@ uv sync --group dev
 uv run pytest
 uv run ruff check .
 uv run ruff format --check .
+pyright
 uv build
 ```
-
-Package versions are derived from Git history and version tags such as `v1.0.0`
-using Hatchling and uv-dynamic-versioning.

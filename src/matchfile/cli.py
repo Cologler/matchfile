@@ -47,27 +47,68 @@ def _input_files(path: Path | None, scan: bool, max_depth: int | None) -> Iterat
             yield Path(candidate), candidate
 
 
-@app.command()
+@app.command(epilog='Exit codes: 0 matched (or no match with --exit-zero), 1 no match, 2 error.')
 def main(
         rules: Annotated[
             list[Path],
-            typer.Option('--rule', '-r', exists=True, dir_okay=False, readable=True, help='JSON rule file; repeat for OR.'),
+            typer.Option(
+                '--rule',
+                '-r',
+                exists=True,
+                dir_okay=False,
+                readable=True,
+                help='JSON rule file; repeat to combine multiple files with OR.',
+            ),
         ],
         path: Annotated[
             Path | None,
-            typer.Argument(exists=True, readable=True, metavar='PATH'),
+            typer.Argument(
+                exists=True,
+                readable=True,
+                metavar='PATH',
+                help='File to test, or directory with --scan; omit to read newline-delimited paths from stdin.',
+            ),
         ] = None,
-        scan: Annotated[bool, typer.Option('--scan', '-s', help='Scan directory PATH and print relative matches.')] = False,
-        recursive: Annotated[bool, typer.Option('--recursive', '-R', help='Scan all subdirectory levels; requires --scan.')] = False,
+        scan: Annotated[
+            bool,
+            typer.Option('--scan', '-s', help='Scan directory PATH and print matching paths relative to it.'),
+        ] = False,
+        recursive: Annotated[
+            bool,
+            typer.Option(
+                '--recursive',
+                '-R',
+                help='Scan all subdirectory levels (skips directory symlinks/junctions); requires --scan.',
+            ),
+        ] = False,
         max_depth: Annotated[
             int | None,
-            typer.Option('--max-depth', min=0, help='Scan at most N subdirectory levels; requires --scan. Zero scans PATH only.'),
+            typer.Option(
+                '--max-depth',
+                min=0,
+                help=(
+                    'Scan at most N subdirectory levels (overrides --recursive); '
+                    'requires --scan. Zero scans PATH only.'
+                ),
+            ),
         ] = None,
-        delete: Annotated[bool, typer.Option('--delete', help='Delete matching files after verification.')] = False,
-        exit_zero: Annotated[bool, typer.Option('--exit-zero', help='Return 0 when no files match; errors still return 2.')] = False,
-        abspath: Annotated[bool, typer.Option('--abspath', help='Convert output paths to absolute paths.')] = False,
+        delete: Annotated[
+            bool,
+            typer.Option('--delete', help='Delete matching files after verification and print "Deleted: <path>".'),
+        ] = False,
+        exit_zero: Annotated[
+            bool,
+            typer.Option('--exit-zero', help='Return 0 when no files match; errors still return 2.'),
+        ] = False,
+        abspath: Annotated[
+            bool,
+            typer.Option(
+                '--abspath',
+                help='Print output paths as absolute paths with native separators (without resolving symlinks).',
+            ),
+        ] = False,
     ) -> None:  # fmt: skip  # Preserve the project's multiline parameter indentation.
-    """Test a file quietly, filter stdin paths, or scan a directory."""
+    """Match files against JSON rules in single-file, stdin pipeline, or directory scan mode."""
 
     if not scan and (recursive or max_depth is not None):
         raise typer.BadParameter('--recursive and --max-depth require --scan.', param_hint='--recursive / --max-depth')

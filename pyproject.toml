@@ -1,6 +1,7 @@
 [project]
 name = "matchfile"
 dynamic = ["version"]
+description = "Match, filter, scan, and optionally delete files against JSON rules"
 readme = "README.md"
 requires-python = ">=3.15"
 dependencies = [
