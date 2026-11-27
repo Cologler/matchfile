@@ -32,9 +32,16 @@ def _collect_hashes(rule: Rule) -> set[str]:
 @dataclass
 class _FileState:
     path: Path
-    algorithms: set[str]
     show_progress: bool
+    algorithms: set[str] = field(default_factory=set)
+    size: int | None = field(default=None, init=False)
     digests: dict[str, str] | None = field(default=None, init=False)
+
+    def file_size(self) -> int:
+        if self.size is None:
+            self.size = self.path.stat().st_size
+
+        return self.size
 
     def matches_hash(self, name: str, expected: str) -> bool:
         if self.digests is None:
@@ -67,12 +74,58 @@ class _FileState:
         return self.digests[name] == expected.lower()
 
 
+def _simplify_rule(state: _FileState, rule: Rule) -> Rule:
+    match rule:
+        case BoolRule() | HashRule():
+            return rule
+        case SizeRule(size):
+            return BoolRule(state.file_size() == size)
+        case AnyRule(children):
+            pending: list[Rule] = []
+
+            for child in children:
+                simplified = _simplify_rule(state, child)
+
+                if isinstance(simplified, BoolRule):
+                    if simplified.value:
+                        return simplified
+
+                    continue
+
+                pending.append(simplified)
+
+            if not pending:
+                return BoolRule(False)
+
+            return pending[0] if len(pending) == 1 else AnyRule(tuple(pending))
+        case AllRule(children):
+            pending = []
+
+            for child in children:
+                simplified = _simplify_rule(state, child)
+
+                if isinstance(simplified, BoolRule):
+                    if not simplified.value:
+                        return simplified
+
+                    continue
+
+                pending.append(simplified)
+
+            if not pending:
+                return BoolRule(True)
+
+            return pending[0] if len(pending) == 1 else AllRule(tuple(pending))
+
+    raise TypeError(f'Expected a parsed Rule, got {type(rule).__name__}.')
+
+
 def _matches_rule(state: _FileState, rule: Rule) -> bool:
     match rule:
         case BoolRule(value):
             return value
         case SizeRule(size):
-            return state.path.stat().st_size == size
+            return state.file_size() == size
         case HashRule(name, digest):
             return state.matches_hash(name, digest)
         case AnyRule(children):
@@ -85,8 +138,15 @@ def _matches_rule(state: _FileState, rule: Rule) -> bool:
 
 def matches_rule(path: Path, rule: Rule, *, show_progress: bool = False) -> bool:
     """Match an already parsed rule; never interpret JSON parameters."""
-    state = _FileState(path, _collect_hashes(rule), show_progress)
-    return _matches_rule(state, rule)
+
+    state = _FileState(path, show_progress)
+    simplified = _simplify_rule(state, rule)
+
+    if isinstance(simplified, BoolRule):
+        return simplified.value
+
+    state.algorithms = _collect_hashes(simplified)
+    return _matches_rule(state, simplified)
 
 
 def matches_file(

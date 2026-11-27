@@ -175,3 +175,67 @@ def test_unmatched_keys_do_not_read_contents(sample_file: Path) -> None:
     with patch.object(Path, 'open') as open_file:
         assert matches_file(sample_file, configs)
         open_file.assert_not_called()
+
+
+def test_pruned_size_branches_skip_unused_hash_algorithms(sample_file: Path) -> None:
+    rule = AnyRule(
+        (
+            AllRule((SizeRule(4), HashRule('md5', MD5))),
+            AllRule((SizeRule(3), HashRule('sha256', SHA256))),
+            AllRule((SizeRule(5), HashRule('sha1', SHA1))),
+        )
+    )
+
+    with patch('matchfile.matching.hashlib.new', wraps=hashlib.new) as create_hasher:
+        assert matches_rule(sample_file, rule)
+        assert [call.args[0] for call in create_hasher.call_args_list] == ['sha256']
+
+    configs = [
+        _config({sample_file.name: AllRule((SizeRule(4), HashRule('md5', MD5)))}),
+        _config({sample_file.name: AllRule((SizeRule(3), HashRule('sha256', SHA256)))}),
+    ]
+
+    with patch('matchfile.matching.hashlib.new', wraps=hashlib.new) as create_hasher:
+        assert matches_file(sample_file, configs)
+        assert [call.args[0] for call in create_hasher.call_args_list] == ['sha256']
+
+
+@pytest.mark.parametrize(
+    'rule',
+    [
+        AnyRule((HashRule('sha256', '0' * 64), SizeRule(3))),
+        AnyRule((HashRule('sha256', '0' * 64), BoolRule(True))),
+        AnyRule((AllRule((SizeRule(3), HashRule('sha256', '0' * 64))), AllRule(()))),
+    ],
+)
+def test_satisfied_non_hash_branch_avoids_hash_read(sample_file: Path, rule: Rule) -> None:
+    with patch.object(Path, 'open') as open_file:
+        assert matches_rule(sample_file, rule)
+        open_file.assert_not_called()
+
+
+def test_later_matching_config_avoids_earlier_hash_read(sample_file: Path) -> None:
+    configs = [
+        _config({sample_file.name: HashRule('sha256', '0' * 64)}),
+        _config({sample_file.name: SizeRule(3)}),
+    ]
+
+    with patch.object(Path, 'open') as open_file:
+        assert matches_file(sample_file, configs)
+        open_file.assert_not_called()
+
+
+def test_unsorted_all_rule_size_mismatch_avoids_hash_read(sample_file: Path) -> None:
+    rule = AllRule((HashRule('sha1', SHA1), SizeRule(4)))
+
+    with patch.object(Path, 'open') as open_file:
+        assert not matches_rule(sample_file, rule)
+        open_file.assert_not_called()
+
+
+def test_multiple_size_rules_stat_once(sample_file: Path) -> None:
+    rule = AnyRule((SizeRule(1), SizeRule(2), SizeRule(3)))
+
+    with patch.object(Path, 'stat', autospec=True, side_effect=Path.stat) as stat_file:
+        assert matches_rule(sample_file, rule)
+        stat_file.assert_called_once_with(sample_file)
