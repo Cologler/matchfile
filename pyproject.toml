@@ -4,10 +4,12 @@ dynamic = ["version"]
 readme = "README.md"
 requires-python = ">=3.15"
 dependencies = [
+    "rich>=15.0.0",
     "typer",
 ]
 
 [project.scripts]
+match = "matchfile.cli:app"
 matchfile = "matchfile.cli:app"
 
 [build-system]

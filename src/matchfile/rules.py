@@ -1,0 +1,86 @@
+"""Parse JSON parameters into immutable, explicitly typed rules."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True)
+class BoolRule:
+    value: bool
+
+
+@dataclass(frozen=True)
+class SizeRule:
+    size: int
+
+
+@dataclass(frozen=True)
+class HashRule:
+    name: str
+    digest: str
+
+
+@dataclass(frozen=True)
+class AnyRule:
+    rules: tuple[Rule, ...]
+
+
+@dataclass(frozen=True)
+class AllRule:
+    rules: tuple[Rule, ...]
+
+
+type Rule = BoolRule | SizeRule | HashRule | AnyRule | AllRule
+
+
+def _legacy_hash_name(value: str) -> str:
+    match len(value):
+        case 32:
+            return 'md5'
+        case 40:
+            return 'sha1'
+        case 64:
+            return 'sha256'
+
+    raise ValueError(f'Unsupported bare hash length: {len(value)}. Expected 32, 40, or 64 characters.')
+
+
+def _create_named_rule(name: str, value: object) -> Rule:
+    if name == 'size':
+        # JSON booleans are distinct from integer parameters in named rules.
+        if not isinstance(value, int) or isinstance(value, bool):
+            raise ValueError(f"Rule 'size' expects an integer, got {type(value).__name__}.")
+
+        return SizeRule(value)
+
+    if name in ('md5', 'sha1', 'sha256'):
+        if not isinstance(value, str):
+            raise ValueError(f"Rule '{name}' expects a string, got {type(value).__name__}.")
+
+        return HashRule(name, value)
+
+    raise ValueError(f'Unknown rule name: {name!r}.')
+
+
+def create_rule(value: object) -> Rule:
+    """Parse one rule parameter without accessing the filesystem."""
+
+    if value is None:
+        return BoolRule(True)
+
+    # Preserve cleanup-ads.py's bool-as-int behavior for existing rule files.
+    if isinstance(value, int):
+        return SizeRule(int(value))
+
+    if isinstance(value, str):
+        name = _legacy_hash_name(value)
+        return HashRule(name, value)
+
+    if isinstance(value, list):
+        return AnyRule(tuple(create_rule(item) for item in value))
+
+    if isinstance(value, dict):
+        return AllRule(tuple(_create_named_rule(name, parameter) for name, parameter in value.items()))
+
+    raise ValueError(f'Unsupported rule parameter type: {type(value).__name__}.')

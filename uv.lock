@@ -54,6 +54,7 @@ wheels = [
 name = "matchfile"
 source = { editable = "." }
 dependencies = [
+    { name = "rich" },
     { name = "typer" },
 ]
 
@@ -64,7 +65,10 @@ dev = [
 ]
 
 [package.metadata]
-requires-dist = [{ name = "typer" }]
+requires-dist = [
+    { name = "rich", specifier = ">=15.0.0" },
+    { name = "typer" },
+]
 
 [package.metadata.requires-dev]
 dev = [

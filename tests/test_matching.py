@@ -1,0 +1,113 @@
+"""Verify parsed rules against files independently of parameter parsing."""
+
+import hashlib
+import io
+from pathlib import Path
+from unittest.mock import patch
+
+import pytest
+from rich.console import Console
+
+from matchfile.matching import matches_file, matches_rule
+from matchfile.rules import AllRule, AnyRule, BoolRule, HashRule, Rule, SizeRule
+
+MD5 = '900150983cd24fb0d6963f7d28e17f72'
+SHA1 = 'a9993e364706816aba3e25717850c26c9cd0d89d'
+SHA256 = 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad'
+
+
+@pytest.fixture
+def sample_file(tmp_path: Path) -> Path:
+    path = tmp_path / 'sample.txt'
+    path.write_bytes(b'abc')
+    return path
+
+
+@pytest.mark.parametrize(
+    ('rule', 'expected'),
+    [
+        (BoolRule(True), True),
+        (BoolRule(False), False),
+        (SizeRule(3), True),
+        (SizeRule(4), False),
+        (SizeRule(-1), False),
+        (HashRule('md5', MD5), True),
+        (HashRule('sha1', SHA1.upper()), True),
+        (HashRule('sha256', SHA256), True),
+        (HashRule('md5', '0' * 32), False),
+        (HashRule('sha1', '0' * 40), False),
+        (HashRule('sha256', '0' * 64), False),
+        (HashRule('sha1', MD5), False),
+        (HashRule('md5', SHA1), False),
+        (AnyRule(()), False),
+        (AllRule(()), True),
+        (AnyRule((SizeRule(4), HashRule('md5', MD5))), True),
+        (AnyRule((SizeRule(4), BoolRule(False))), False),
+        (AllRule((SizeRule(3), HashRule('sha1', SHA1))), True),
+        (AllRule((SizeRule(4), HashRule('sha1', SHA1))), False),
+        (AllRule((HashRule('sha1', SHA1), SizeRule(4))), False),
+        (AnyRule((AllRule((SizeRule(4),)), AllRule((SizeRule(3), HashRule('sha1', SHA1))))), True),
+    ],
+)
+def test_match_rule(sample_file: Path, rule: Rule, expected: bool) -> None:
+    assert matches_rule(sample_file, rule) is expected
+
+
+def test_filename_selection_and_config_or(sample_file: Path) -> None:
+    assert matches_file(sample_file, [{'other.txt': BoolRule(True)}, {sample_file.name: SizeRule(3)}])
+    assert not matches_file(sample_file, [{'other.txt': BoolRule(True)}])
+    assert not matches_file(sample_file, [{sample_file.name.upper(): BoolRule(True)}])
+    assert not matches_file(sample_file, [{sample_file.name: SizeRule(4)}, {sample_file.name: SizeRule(5)}])
+    assert not matches_file(sample_file, [])
+    assert not matches_file(sample_file.parent, [{sample_file.parent.name: BoolRule(True)}])
+    assert not matches_file(sample_file.with_name('missing.txt'), [{'missing.txt': BoolRule(True)}])
+
+
+def test_combined_hashes_read_once(tmp_path: Path) -> None:
+    data = b'abc' * io.DEFAULT_BUFFER_SIZE
+    path = tmp_path / 'large.bin'
+    path.write_bytes(data)
+    rule = AllRule(tuple(HashRule(name, hashlib.new(name, data).hexdigest()) for name in ('md5', 'sha1', 'sha256')))
+
+    with patch.object(Path, 'open', autospec=True, side_effect=Path.open) as open_file:
+        assert matches_rule(path, rule)
+        open_file.assert_called_once_with(path, 'rb')
+
+
+def test_hashes_shared_across_or_configs(sample_file: Path) -> None:
+    configs = [
+        {sample_file.name: HashRule('md5', '0' * 32)},
+        {sample_file.name: HashRule('sha1', '0' * 40)},
+        {sample_file.name: HashRule('sha256', SHA256)},
+    ]
+
+    with patch.object(Path, 'open', autospec=True, side_effect=Path.open) as open_file:
+        assert matches_file(sample_file, configs)
+        open_file.assert_called_once_with(sample_file, 'rb')
+
+
+def test_size_mismatch_avoids_hash_read(sample_file: Path) -> None:
+    rule = AllRule((SizeRule(4), HashRule('sha1', SHA1)))
+
+    with patch.object(Path, 'open') as open_file:
+        assert not matches_rule(sample_file, rule)
+        open_file.assert_not_called()
+
+
+def test_hash_progress_uses_stderr(sample_file: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    output = io.StringIO()
+    # The test runner may disable interactive rendering independently of TTY detection.
+    monkeypatch.setenv('TERM', 'xterm')
+    console = Console(file=output, force_terminal=True, force_interactive=True, width=100)
+
+    with patch('matchfile.matching.Console', return_value=console) as create_console:
+        assert matches_rule(sample_file, HashRule('sha1', SHA1), show_progress=True)
+        create_console.assert_called_once_with(stderr=True)
+
+    assert 'Hashing sample.txt' in output.getvalue()
+
+
+def test_size_rule_has_no_hash_progress(sample_file: Path) -> None:
+    with patch('matchfile.matching.Console') as create_console:
+        assert matches_rule(sample_file, SizeRule(3), show_progress=True)
+        create_console.assert_not_called()

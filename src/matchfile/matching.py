@@ -1,0 +1,102 @@
+"""Evaluate parsed rules against files using shared streaming hash results."""
+
+import hashlib
+import io
+import os
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from rich.console import Console
+from rich.progress import BarColumn, DownloadColumn, Progress, TextColumn, TimeRemainingColumn, TransferSpeedColumn
+
+from .rules import AllRule, AnyRule, BoolRule, HashRule, Rule, SizeRule
+
+
+def _collect_hashes(rule: Rule) -> set[str]:
+    if isinstance(rule, HashRule):
+        return {rule.name}
+
+    names: set[str] = set()
+
+    if isinstance(rule, (AnyRule, AllRule)):
+        for child in rule.rules:
+            names.update(_collect_hashes(child))
+
+    return names
+
+
+@dataclass
+class _FileState:
+    path: Path
+    algorithms: set[str]
+    show_progress: bool
+    digests: dict[str, str] | None = field(default=None, init=False)
+
+    def matches_hash(self, name: str, expected: str) -> bool:
+        if self.digests is None:
+            hashers = {algorithm: hashlib.new(algorithm) for algorithm in self.algorithms}
+            console = Console(stderr=True)
+
+            with (
+                self.path.open('rb') as stream,
+                Progress(
+                    TextColumn('{task.description}', markup=False),
+                    BarColumn(),
+                    DownloadColumn(),
+                    TransferSpeedColumn(),
+                    TimeRemainingColumn(),
+                    console=console,
+                    transient=True,
+                    disable=not self.show_progress or not console.is_terminal,
+                ) as progress,
+            ):
+                task = progress.add_task(f'Hashing {self.path.name}', total=os.fstat(stream.fileno()).st_size)
+
+                while chunk := stream.read(io.DEFAULT_BUFFER_SIZE):
+                    for hasher in hashers.values():
+                        hasher.update(chunk)
+
+                    progress.update(task, advance=len(chunk))
+
+            self.digests = {algorithm: hasher.hexdigest() for algorithm, hasher in hashers.items()}
+
+        return self.digests[name] == expected.lower()
+
+
+def _matches_rule(state: _FileState, rule: Rule) -> bool:
+    match rule:
+        case BoolRule(value):
+            return value
+        case SizeRule(size):
+            return state.path.stat().st_size == size
+        case HashRule(name, digest):
+            return state.matches_hash(name, digest)
+        case AnyRule(children):
+            return any(_matches_rule(state, child) for child in children)
+        case AllRule(children):
+            return all(_matches_rule(state, child) for child in children)
+
+    raise TypeError(f'Expected a parsed Rule, got {type(rule).__name__}.')
+
+
+def matches_rule(path: Path, rule: Rule, *, show_progress: bool = False) -> bool:
+    """Match an already parsed rule; never interpret JSON parameters."""
+    state = _FileState(path, _collect_hashes(rule), show_progress)
+    return _matches_rule(state, rule)
+
+
+def matches_file(
+        path: Path,
+        configs: Iterable[Mapping[str, Rule]],
+        *,
+        show_progress: bool = False,
+    ) -> bool:  # fmt: skip  # Preserve the project's multiline parameter indentation.
+    """Select parsed rules by exact basename and combine configurations with OR."""
+
+    if not path.is_file():
+        return False
+
+    rules = tuple(config[path.name] for config in configs if path.name in config)
+    # Collect across all configurations before evaluating so OR branches share digests.
+    return matches_rule(path, AnyRule(rules), show_progress=show_progress)
