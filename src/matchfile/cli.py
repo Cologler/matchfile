@@ -27,14 +27,6 @@ def _load_rules(path: Path) -> RuleConfig:
         raise typer.BadParameter(f'{path}: {exc}', param_hint='--rule / -r') from exc
 
 
-def _delete_file(path: Path) -> None:
-    try:
-        path.unlink()
-    except OSError as exc:
-        typer.echo(f'Cannot delete {path}: {exc}', err=True)
-        raise typer.Exit(code=2) from exc
-
-
 def _input_files(path: Path | None, scan: bool, max_depth: int | None) -> Iterator[tuple[Path, str | None]]:
     if scan:
         assert path is not None
@@ -92,26 +84,38 @@ def main(
     configs = [_load_rules(rule_path) for rule_path in rules]
     depth_limit = max_depth if max_depth is not None else (None if recursive else 0)
     matched = False
+    had_errors = False
     current_path = path
 
     try:
         for candidate, output in _input_files(path, scan, depth_limit):
             current_path = candidate
 
-            if matches_file(candidate, configs, show_progress=True):
-                if abspath and (delete or output is not None):
-                    output = str(candidate.absolute())
+            operation = 'match'
 
-                if delete:
-                    _delete_file(candidate)
-                    typer.echo(f'Deleted: {output if output is not None else candidate}')
-                elif output is not None:
-                    typer.echo(output)
+            try:
+                if matches_file(candidate, configs, show_progress=True):
+                    if abspath and (delete or output is not None):
+                        output = str(candidate.absolute())
 
-                matched = True
+                    if delete:
+                        operation = 'delete'
+                        candidate.unlink()
+                        typer.echo(f'Deleted: {output if output is not None else candidate}')
+                    elif output is not None:
+                        typer.echo(output)
+
+                    matched = True
+            except OSError as exc:
+                typer.echo(f'Cannot {operation} {candidate}: {exc}', err=True)
+                had_errors = True
+
     except OSError as exc:
         description = f'scan {path}' if scan else f'match {current_path or "input"}'
         typer.echo(f'Cannot {description}: {exc}', err=True)
         raise typer.Exit(code=2) from exc
+
+    if had_errors:
+        raise typer.Exit(code=2)
 
     raise typer.Exit(code=0 if exit_zero or matched else 1)

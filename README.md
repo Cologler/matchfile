@@ -45,6 +45,11 @@ applies to file predicates, stdin filtering, scanning, and deletion mode.
 Arguments, configuration, read, traversal, and deletion errors still return 2.
 The option changes only the exit code; it does not change stdout or stderr.
 
+File matching and deletion errors are reported on stderr without stopping later
+files. After all input files have been processed, any such error makes the command
+return 2, even if other files matched or `--exit-zero` is set. Directory enumeration
+errors still stop traversal and return 2.
+
 ```bash
 match -r rule.json -s --exit-zero ./downloads
 ```
@@ -99,8 +104,9 @@ relative to the scan root; stdin uses the input path spelling. Without
 
 Unmatched files and directories are kept. Recursion depth still limits which
 files are considered. All rule files are validated before deletion starts.
-A deletion failure is reported on stderr and stops the command with exit code 2;
-earlier successful deletions remain completed.
+A deletion failure is reported on stderr, and processing continues with later
+files. The command returns exit code 2 after processing finishes; earlier
+successful deletions remain completed.
 
 ## Configuration
 

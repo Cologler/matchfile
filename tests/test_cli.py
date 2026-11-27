@@ -94,6 +94,95 @@ def test_hash_read_error(tmp_path: Path) -> None:
     assert 'Cannot match' in result.output
 
 
+@pytest.mark.parametrize('scan', [False, True])
+@pytest.mark.parametrize('exit_zero', [False, True])
+@pytest.mark.parametrize('has_match', [False, True])
+def test_file_errors_do_not_stop_later_files(
+        tmp_path: Path,
+        scan: bool,
+        exit_zero: bool,
+        has_match: bool,
+    ) -> None:  # fmt: skip  # Preserve the project's multiline parameter indentation.
+    paths = [tmp_path / name for name in ('before.txt', 'bad-first.txt', 'bad-second.txt', 'after.txt')]
+
+    for path in paths:
+        path.write_bytes(b'abc')
+
+    config = tmp_path / 'rules.json'
+    _write_config(config, {})
+    arguments = ['-r', str(config)]
+
+    if scan:
+        arguments.extend(['--scan', str(tmp_path)])
+
+    if exit_zero:
+        arguments.append('--exit-zero')
+
+    with (
+        patch('matchfile.cli.scan_files', return_value=iter(paths)),
+        patch(
+            'matchfile.cli.matches_file',
+            side_effect=[
+                has_match,
+                PermissionError('First read denied'),
+                PermissionError('Second read denied'),
+                has_match,
+            ],
+        ) as match_file,
+    ):
+        result = CliRunner().invoke(app, arguments, input=''.join(f'{path}\n' for path in paths))
+
+    assert result.exit_code == 2
+    assert [call.args[0] for call in match_file.call_args_list] == paths
+    expected = [path.name if scan else str(path) for path in (paths[0], paths[3])]
+    assert result.stdout == (''.join(f'{value}\n' for value in expected) if has_match else '')
+    assert result.stderr == (
+        f'Cannot match {paths[1]}: First read denied\nCannot match {paths[2]}: Second read denied\n'
+    )
+
+
+@pytest.mark.parametrize('scan', [False, True])
+@pytest.mark.parametrize('exit_zero', [False, True])
+def test_delete_errors_do_not_stop_later_files(
+        tmp_path: Path,
+        scan: bool,
+        exit_zero: bool,
+    ) -> None:  # fmt: skip  # Preserve the project's multiline parameter indentation.
+    paths = [tmp_path / name for name in ('before.txt', 'bad-first.txt', 'bad-second.txt', 'after.txt')]
+
+    for path in paths:
+        path.write_bytes(b'abc')
+
+    config = tmp_path / 'rules.json'
+    _write_config(config, {'*.txt': 3}, {'match_with': 'glob'})
+    arguments = ['-r', str(config), '--delete']
+
+    if scan:
+        arguments.extend(['--scan', str(tmp_path)])
+
+    if exit_zero:
+        arguments.append('--exit-zero')
+
+    with (
+        patch('matchfile.cli.scan_files', return_value=iter(paths)),
+        patch.object(
+            Path,
+            'unlink',
+            autospec=True,
+            side_effect=[None, PermissionError('First delete denied'), PermissionError('Second delete denied'), None],
+        ) as unlink,
+    ):
+        result = CliRunner().invoke(app, arguments, input=''.join(f'{path}\n' for path in paths))
+
+    assert result.exit_code == 2
+    assert [call.args[0] for call in unlink.call_args_list] == paths
+    expected = [path.name if scan else str(path) for path in (paths[0], paths[3])]
+    assert result.stdout == ''.join(f'Deleted: {value}\n' for value in expected)
+    assert result.stderr == (
+        f'Cannot delete {paths[1]}: First delete denied\nCannot delete {paths[2]}: Second delete denied\n'
+    )
+
+
 @pytest.mark.parametrize(
     ('parameter', 'message'),
     [
