@@ -6,6 +6,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import pytest
+import typer
 from typer.testing import CliRunner
 
 from matchfile.cli import app
@@ -176,8 +177,8 @@ def test_delete_errors_do_not_stop_later_files(
 
     assert result.exit_code == 2
     assert [call.args[0] for call in unlink.call_args_list] == paths
-    expected = [path.name if scan else str(path) for path in (paths[0], paths[3])]
-    assert result.stdout == ''.join(f'Deleted: {value}\n' for value in expected)
+    expected = [path.name if scan else str(path) for path in paths]
+    assert result.stdout == ''.join(f'Deleting: {value}\n' for value in expected)
     assert result.stderr == (
         f'Cannot delete {paths[1]}: First delete denied\nCannot delete {paths[2]}: Second delete denied\n'
     )
@@ -407,7 +408,7 @@ def test_delete_predicate(
     result = CliRunner().invoke(app, arguments)
     assert result.exit_code == code
     assert path.exists() is remains
-    assert result.stdout == (f'Deleted: {path}\n' if delete and code == 0 else '')
+    assert result.stdout == (f'Deleting: {path}\n' if delete and code == 0 else '')
     assert result.stderr == ''
     assert len(deletions) == (0 if remains else 1)
     assert config.is_file()
@@ -424,7 +425,7 @@ def test_delete_pipeline(tmp_path: Path, deletions: list[Path]) -> None:
     _write_config(config, {selected.name: {'sha1': SHA1}, rejected.name: 3, last.name: 3})
     result = CliRunner().invoke(app, ['-r', str(config), '--delete'], input=f'{selected}\n{rejected}\n{last}\n')
     assert result.exit_code == 0
-    assert result.stdout == f'Deleted: {selected}\nDeleted: {last}\n'
+    assert result.stdout == f'Deleting: {selected}\nDeleting: {last}\n'
     assert result.stderr == ''
     assert deletions == [selected, last]
     assert rejected.read_bytes() == b'wrong'
@@ -450,7 +451,7 @@ def test_scan_delete(
     _write_config(config, {'*.txt': {'size': 3}}, {'match_with': 'glob'})
     result = CliRunner().invoke(app, ['-r', str(config), '-s', '--delete', *options, str(scan_tree)])
     assert result.exit_code == 0
-    assert set(result.stdout.splitlines()) == {f'Deleted: {name}' for name in deleted}
+    assert set(result.stdout.splitlines()) == {f'Deleting: {name}' for name in deleted}
     assert result.stderr == ''
     assert {path.relative_to(scan_tree).as_posix() for path in deletions} == deleted
     assert (scan_tree / 'root.bin').read_bytes() == b'abc'
@@ -472,7 +473,7 @@ def test_delete_failure_is_reported(tmp_path: Path) -> None:
         unlink.assert_called_once_with(path)
 
     assert result.exit_code == 2
-    assert result.stdout == ''
+    assert result.stdout == f'Deleting: {path}\n'
     assert 'Cannot delete' in result.stderr
     assert path.read_bytes() == b'abc'
 
@@ -620,6 +621,62 @@ def test_exit_zero_keeps_io_errors(tmp_path: Path, option: str, patch_target: st
         operation.assert_called_once()
 
     assert result.exit_code == 2
-    assert result.stdout == ''
+    assert result.stdout == (f'Deleting: {path}\n' if option == '--delete' else '')
     assert result.stderr
     assert path.read_bytes() == b'abc'
+
+
+def test_delete_aborts_before_unlink_on_broken_pipe(tmp_path: Path) -> None:
+    first = tmp_path / 'first.txt'
+    second = tmp_path / 'second.txt'
+    first.write_bytes(b'abc')
+    second.write_bytes(b'abc')
+    config = tmp_path / 'rules.json'
+    _write_config(config, {'*.txt': 3}, {'match_with': 'glob'})
+    real_echo = typer.echo
+
+    def fail_stdout(message: object = None, *, err: bool = False) -> None:
+        if not err:
+            raise BrokenPipeError('Broken pipe')
+
+        real_echo(message, err=True)
+
+    with (
+        patch('matchfile.cli.typer.echo', side_effect=fail_stdout),
+        patch('matchfile.cli.matches_file', return_value=True) as match_file,
+        patch.object(Path, 'unlink', autospec=True) as unlink,
+    ):
+        result = CliRunner().invoke(app, ['-r', str(config), '--delete'], input=f'{first}\n{second}\n')
+
+    assert result.exit_code == 2
+    assert match_file.call_count == 1
+    unlink.assert_not_called()
+    assert result.stdout == ''
+    assert 'Cannot write output' in result.stderr
+    assert 'Cannot delete' not in result.stderr
+    assert first.read_bytes() == b'abc'
+    assert second.read_bytes() == b'abc'
+
+
+def test_output_broken_pipe_stops_later_files(scan_tree: Path, tmp_path: Path) -> None:
+    config = tmp_path / 'rules.json'
+    _write_config(config, {'*.txt': 3}, {'match_with': 'glob'})
+    real_echo = typer.echo
+
+    def fail_stdout(message: object = None, *, err: bool = False) -> None:
+        if not err:
+            raise BrokenPipeError('Broken pipe')
+
+        real_echo(message, err=True)
+
+    with (
+        patch('matchfile.cli.typer.echo', side_effect=fail_stdout),
+        patch('matchfile.cli.matches_file', return_value=True) as match_file,
+    ):
+        result = CliRunner().invoke(app, ['-r', str(config), '-s', '-R', str(scan_tree)])
+
+    assert result.exit_code == 2
+    assert match_file.call_count == 1
+    assert result.stdout == ''
+    assert 'Cannot write output' in result.stderr
+    assert 'Cannot match' not in result.stderr

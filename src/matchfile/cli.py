@@ -47,6 +47,18 @@ def _input_files(path: Path | None, scan: bool, max_depth: int | None) -> Iterat
             yield Path(candidate), candidate
 
 
+def _write_output(message: str) -> None:
+    try:
+        typer.echo(message)
+    except OSError as exc:
+        try:
+            typer.echo(f'Cannot write output: {exc}', err=True)
+        except OSError:
+            pass
+
+        raise typer.Exit(code=2) from exc
+
+
 @app.command(epilog='Exit codes: 0 matched (or no match with --exit-zero), 1 no match, 2 error.')
 def main(
         rules: Annotated[
@@ -94,7 +106,10 @@ def main(
         ] = None,
         delete: Annotated[
             bool,
-            typer.Option('--delete', help='Delete matching files after verification and print "Deleted: <path>".'),
+            typer.Option(
+                '--delete',
+                help='Delete matching files after verification and print "Deleting: <path>" before unlinking.',
+            ),
         ] = False,
         exit_zero: Annotated[
             bool,
@@ -132,24 +147,32 @@ def main(
         for candidate, output in _input_files(path, scan, depth_limit):
             current_path = candidate
 
-            operation = 'match'
-
             try:
-                if matches_file(candidate, configs, show_progress=True):
-                    if abspath and (delete or output is not None):
-                        output = str(candidate.absolute())
-
-                    if delete:
-                        operation = 'delete'
-                        candidate.unlink()
-                        typer.echo(f'Deleted: {output if output is not None else candidate}')
-                    elif output is not None:
-                        typer.echo(output)
-
-                    matched = True
+                is_match = matches_file(candidate, configs, show_progress=True)
             except OSError as exc:
-                typer.echo(f'Cannot {operation} {candidate}: {exc}', err=True)
+                typer.echo(f'Cannot match {candidate}: {exc}', err=True)
                 had_errors = True
+                continue
+
+            if not is_match:
+                continue
+
+            if abspath and (delete or output is not None):
+                output = str(candidate.absolute())
+
+            if delete:
+                _write_output(f'Deleting: {output if output is not None else candidate}')
+
+                try:
+                    candidate.unlink()
+                except OSError as exc:
+                    typer.echo(f'Cannot delete {candidate}: {exc}', err=True)
+                    had_errors = True
+                    continue
+            elif output is not None:
+                _write_output(output)
+
+            matched = True
 
     except OSError as exc:
         description = f'scan {path}' if scan else f'match {current_path or "input"}'

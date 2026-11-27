@@ -76,14 +76,14 @@ Pass multiple rule files by repeating `-r` / `--rule`; rules across all files ar
 
 | Input mode | Default stdout | `--abspath` | `--delete` | `--delete --abspath` |
 | --- | --- | --- | --- | --- |
-| `PATH` (file) | *(quiet)* | *(quiet)* | `Deleted: <path>` | `Deleted: <abs-path>` |
-| `stdin` | `<input-line>` | `<abs-path>` | `Deleted: <input-line>` | `Deleted: <abs-path>` |
-| `--scan PATH` | `<rel-path>` (`/`) | `<abs-path>` | `Deleted: <rel-path>` (`/`) | `Deleted: <abs-path>` |
+| `PATH` (file) | *(quiet)* | *(quiet)* | `Deleting: <path>` | `Deleting: <abs-path>` |
+| `stdin` | `<input-line>` | `<abs-path>` | `Deleting: <input-line>` | `Deleting: <abs-path>` |
+| `--scan PATH` | `<rel-path>` (`/`) | `<abs-path>` | `Deleting: <rel-path>` (`/`) | `Deleting: <abs-path>` |
 
 ### Mode Details
 
 - **Stdin filtering**: Trailing `\r` and `\n` characters are stripped per line. Blank lines, directories, and missing paths are skipped. Relative input paths are resolved against the current working directory.
-- **Absolute output (`--abspath`)**: Converts emitted paths (including `Deleted: <path>` lines) to absolute paths with native OS separators without resolving symlinks.
+- **Absolute output (`--abspath`)**: Converts emitted paths (including `Deleting: <path>` lines) to absolute paths with native OS separators without resolving symlinks.
 - **Directory scanning (`--scan` / `-s`)**:
   - Scans only direct files in `PATH` by default (`--max-depth 0`).
   - `--recursive` / `-R` scans all subdirectory levels.
@@ -91,7 +91,7 @@ Pass multiple rule files by repeating `-r` / `--rule`; rules across all files ar
   - `--recursive` and `--max-depth` require `--scan`; negative depths are rejected.
   - Hidden files are included, and matches are emitted in traversal order without sorting.
   - Directory symlinks and Windows junctions are not traversed, preventing cycles. Symlinks pointing to files are matched as files, and `--delete` removes the symlink itself rather than its target.
-- **Deletion (`--delete`)**: Deletes a file only after its content rule matches, leaving unmatched files and directories untouched.
+- **Deletion (`--delete`)**: Deletes a file only after its content rule matches, leaving unmatched files and directories untouched. Writes and flushes `Deleting: <path>` to `stdout` before unlinking; if writing to `stdout` fails (for example, a broken pipe), the command aborts before deleting the file.
 - **Progress output**: Hash progress is displayed on `stderr` only when `stderr` is a terminal, keeping `stdout` clean for pipelines. Size-only rules do not display progress.
 
 ## CLI Reference
@@ -103,7 +103,7 @@ Pass multiple rule files by repeating `-r` / `--rule`; rules across all files ar
 | `-s`, `--scan` | `false` | Scan directory `PATH` and print relative matching paths. |
 | `-R`, `--recursive` | `false` | Scan all subdirectory levels (requires `--scan`). |
 | `--max-depth` | *(none)* | Scan at most `N` (`>= 0`) subdirectory levels; overrides `-R` (requires `--scan`). |
-| `--delete` | `false` | Delete matching files after verification and print `Deleted: <path>`. |
+| `--delete` | `false` | Delete matching files after verification and print `Deleting: <path>` before unlinking. |
 | `--exit-zero` | `false` | Exit with `0` when no files match; errors still exit with `2`. |
 | `--abspath` | `false` | Convert output paths to absolute paths using native separators (without resolving symlinks). |
 
@@ -113,11 +113,11 @@ Pass multiple rule files by repeating `-r` / `--rule`; rules across all files ar
 | --- | --- |
 | `0` | At least one file matched (file, `stdin`, or `--scan` mode), or no matches found with `--exit-zero`. |
 | `1` | Completed normally with no matches (unless `--exit-zero` is set). |
-| `2` | Invalid arguments, invalid rule configuration, directory traversal error, or any file read/deletion error. |
+| `2` | Invalid arguments, invalid rule configuration, directory traversal error, `stdout` write error, or any file read/deletion error. |
 
 - All rule files are loaded, validated, and compiled before any matching or deletion begins.
 - If reading or deleting an individual file fails, the error is written to `stderr` and processing continues for remaining files. Any per-file error causes the command to exit with `2` after all files finish, even if other files matched or `--exit-zero` is set. Earlier successful deletions remain completed.
-- Directory enumeration errors stop traversal immediately and exit with `2`.
+- Output write errors (such as a broken pipe) and directory enumeration errors stop processing immediately and exit with `2`.
 
 ## Rule File Format
 

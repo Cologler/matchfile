@@ -22,8 +22,8 @@
 1. **CLI validation** ([cli.py](file:///p:/repos/matchfile/src/matchfile/cli.py)): Reject invalid flag combinations (`--recursive` / `--max-depth` without `--scan`, directory `PATH` without `--scan`, non-directory `PATH` with `--scan`, omitted `PATH` when `sys.stdin.isatty()`) before reading rule files or targets.
 2. **Eager config load & compile** (`_load_rules` -> `parse_config`): Read and parse all `--rule` / `-r` JSON files, validate options and rule schemas, and compile all `KeyMatcher` regexes before touching any target file or running any deletion.
 3. **Lazy candidate iteration** (`_input_files`): Yield `(candidate, output)` pairs from `scan_files` (with relative POSIX output), single `PATH` (`output=None`), or `sys.stdin` (stripping trailing `\n` then `\r`, skipping empty lines).
-4. **Evaluation & action** (`matches_file`): Check `path.is_file()`, extract `match_text` per config, collect all matching entries across configs into a single `AnyRule`, and evaluate via `matches_rule` (short-circuiting size checks, streaming shared hashes once). On match, optionally unlink (`--delete`), format `--abspath` if requested, and emit output.
-5. **Exit status**: Exit `2` if any configuration, traversal, match, or deletion error occurred; otherwise `0` if any file matched or `--exit-zero` is set, else `1`.
+4. **Evaluation & action** (`matches_file`): Check `path.is_file()`, extract `match_text` per config, collect all matching entries across configs into a single `AnyRule`, and evaluate via `matches_rule` (short-circuiting size checks, streaming shared hashes once). On match, format `--abspath` if requested, and emit output via `_write_output` (which flushes `stdout` and aborts immediately with exit `2` on write errors). Under `--delete`, `Deleting: <path>` is written and flushed before `candidate.unlink()` so no file is deleted without recording the operation.
+5. **Exit status**: Exit `2` if any configuration, traversal, `stdout` write, match, or deletion error occurred; otherwise `0` if any file matched or `--exit-zero` is set, else `1`.
 
 ## Architectural Boundaries & Invariants
 
@@ -38,6 +38,7 @@
 - **Error contract**:
   - Configuration and parse errors raise `ValueError` or `TypeError` in `config.py`/`rules.py`/`key_matching.py`, which `_load_rules` converts into `typer.BadParameter` (exit code `2`) before any matching or deletion begins.
   - Per-file `OSError` during `matches_file` or `candidate.unlink()` prints `Cannot {operation} {candidate}: {exc}` to `stderr`, sets `had_errors = True`, and continues processing later files; the final exit code is `2` even if other files matched or `--exit-zero` is set.
+  - `stdout` write errors (including `BrokenPipeError`) in `_write_output` abort immediately with `Cannot write output: {exc}` on `stderr` and exit code `2` before any `candidate.unlink()` runs or later files are processed.
   - Outer `OSError` during directory enumeration (`os.scandir`) aborts immediately with `Cannot scan {path}: {exc}` on `stderr` and exit code `2`.
 
 ## Design Rationale & Legacy Compatibility
