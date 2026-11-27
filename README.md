@@ -29,10 +29,60 @@ Exit codes:
 
 - `0`: the file matched, or at least one stdin path matched.
 - `1`: no files matched.
-- `2`: invalid arguments, invalid configuration, or a file read error.
+- `2`: invalid arguments, invalid configuration, or a file read/deletion error.
 
 Hash progress is shown on stderr when it is a terminal, keeping stdout usable in
 pipelines. Size-only rules do not display progress.
+
+## Directory Scanning
+
+Use `--scan` / `-s` with a directory PATH to print matching files relative to
+that directory. Output uses `/` separators, without the scan-root prefix.
+Scanning does not consume stdin and requires an explicit directory argument.
+
+```bash
+match -r rule.json -s ./downloads
+match -r rule.json -s -R ./downloads
+match -r rule.json -s --max-depth 2 ./downloads
+```
+
+By default, only files directly inside PATH are scanned. `--recursive` / `-R`
+enables all subdirectory levels. `--max-depth N` enables traversal up to N
+subdirectory levels, even without `--recursive`:
+
+- `0`: only files directly inside PATH.
+- `1`: also include files directly inside immediate subdirectories.
+- `2`: also include files two subdirectories below PATH.
+
+An explicit depth limit takes precedence over `--recursive`. Recursion options
+require `--scan`; negative depths are rejected. Discovered directory symlinks and
+Windows junctions are not traversed, avoiding cycles. Hidden files are included.
+
+Rules match each discovered file normally, so `match_part: "path"` still uses
+the absolute path even though stdout contains relative paths. Files are emitted
+in traversal order without sorting. Exit codes remain 0 for any match, 1 for
+no matches, and 2 for configuration, traversal, file-read, or deletion errors.
+
+## Delete Matching Files
+
+Add `--delete` to delete a file only after its content rule matches.
+This option works with a file argument, stdin paths, and directory scanning:
+
+```bash
+match -r rule.json --delete file
+ls | match -r rule.json --delete
+match -r rule.json -s -R --delete ./downloads
+```
+
+Deletion mode writes `Deleted: <path>` to stdout only after each successful
+deletion, including when a single file argument is used. Scanning uses paths
+relative to the scan root; stdin uses the input path spelling. Without
+`--delete`, the existing predicate and path-only output modes remain in effect.
+
+Unmatched files and directories are kept. Recursion depth still limits which
+files are considered. All rule files are validated before deletion starts.
+A deletion failure is reported on stderr and stops the command with exit code 2;
+earlier successful deletions remain completed.
 
 ## Configuration
 

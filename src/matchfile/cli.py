@@ -2,6 +2,7 @@
 
 import json
 import sys
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Annotated
 
@@ -9,6 +10,7 @@ import typer
 
 from .config import RuleConfig, parse_config
 from .matching import matches_file
+from .scanning import scan_files
 
 app = typer.Typer()
 
@@ -25,6 +27,34 @@ def _load_rules(path: Path) -> RuleConfig:
         raise typer.BadParameter(f'{path}: {exc}', param_hint='--rule / -r') from exc
 
 
+def _delete_file(path: Path) -> None:
+    try:
+        path.unlink()
+    except OSError as exc:
+        typer.echo(f'Cannot delete {path}: {exc}', err=True)
+        raise typer.Exit(code=2) from exc
+
+
+def _input_files(path: Path | None, scan: bool, max_depth: int | None) -> Iterator[tuple[Path, str | None]]:
+    if scan:
+        assert path is not None
+
+        for candidate in scan_files(path, max_depth):
+            yield candidate, candidate.relative_to(path).as_posix()
+
+        return
+
+    if path is not None:
+        yield path, None
+        return
+
+    for value in sys.stdin:
+        candidate = value.removesuffix('\n').removesuffix('\r')
+
+        if candidate:
+            yield Path(candidate), candidate
+
+
 @app.command()
 def main(
         rules: Annotated[
@@ -33,34 +63,50 @@ def main(
         ],
         path: Annotated[
             Path | None,
-            typer.Argument(exists=True, dir_okay=False, readable=True, metavar='FILE'),
+            typer.Argument(exists=True, readable=True, metavar='PATH'),
         ] = None,
+        scan: Annotated[bool, typer.Option('--scan', '-s', help='Scan directory PATH and print relative matches.')] = False,
+        recursive: Annotated[bool, typer.Option('--recursive', '-R', help='Scan all subdirectory levels; requires --scan.')] = False,
+        max_depth: Annotated[
+            int | None,
+            typer.Option('--max-depth', min=0, help='Scan at most N subdirectory levels; requires --scan. Zero scans PATH only.'),
+        ] = None,
+        delete: Annotated[bool, typer.Option('--delete', help='Delete matching files after verification.')] = False,
     ) -> None:  # fmt: skip  # Preserve the project's multiline parameter indentation.
-    """Test FILE quietly, or filter newline-delimited paths from standard input."""
-    configs = [_load_rules(rule_path) for rule_path in rules]
+    """Test a file quietly, filter stdin paths, or scan a directory."""
+
+    if not scan and (recursive or max_depth is not None):
+        raise typer.BadParameter('--recursive and --max-depth require --scan.', param_hint='--recursive / --max-depth')
+
+    if scan:
+        if path is None or not path.is_dir():
+            raise typer.BadParameter('Provide a directory PATH when using --scan.', param_hint='PATH')
+    elif path is not None and path.is_dir():
+        raise typer.BadParameter('PATH must be a file unless --scan is set.', param_hint='PATH')
 
     if path is None and sys.stdin.isatty():
-        raise typer.BadParameter('Provide FILE or pipe newline-delimited paths.', param_hint='FILE')
+        raise typer.BadParameter('Provide PATH or pipe newline-delimited paths.', param_hint='PATH')
 
-    inputs = [str(path)] if path is not None else sys.stdin
+    configs = [_load_rules(rule_path) for rule_path in rules]
+    depth_limit = max_depth if max_depth is not None else (None if recursive else 0)
     matched = False
+    current_path = path
 
-    for value in inputs:
-        candidate = value if path is not None else value.removesuffix('\n').removesuffix('\r')
+    try:
+        for candidate, output in _input_files(path, scan, depth_limit):
+            current_path = candidate
 
-        if not candidate:
-            continue
+            if matches_file(candidate, configs, show_progress=True):
+                if delete:
+                    _delete_file(candidate)
+                    typer.echo(f'Deleted: {output if output is not None else candidate}')
+                elif output is not None:
+                    typer.echo(output)
 
-        try:
-            selected = matches_file(Path(candidate), configs, show_progress=True)
-        except OSError as exc:
-            typer.echo(f'Cannot match {candidate}: {exc}', err=True)
-            raise typer.Exit(code=2) from exc
-
-        if selected:
-            matched = True
-
-            if path is None:
-                typer.echo(candidate)
+                matched = True
+    except OSError as exc:
+        description = f'scan {path}' if scan else f'match {current_path or "input"}'
+        typer.echo(f'Cannot {description}: {exc}', err=True)
+        raise typer.Exit(code=2) from exc
 
     raise typer.Exit(code=0 if matched else 1)

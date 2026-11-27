@@ -1,6 +1,7 @@
 """Verify predicate and pipeline modes without touching user files."""
 
 import json
+import sys
 from pathlib import Path
 from unittest.mock import patch
 
@@ -163,3 +164,261 @@ def test_invalid_matching_settings(tmp_path: Path, options: object) -> None:
     assert result.exit_code == 2
     assert result.stdout == ''
     assert 'rules.json' in result.stderr
+
+
+@pytest.fixture
+def scan_tree(tmp_path: Path) -> Path:
+    root = tmp_path / 'scan'
+    (root / 'sub' / 'deep').mkdir(parents=True)
+    (root / 'root.txt').write_bytes(b'abc')
+    (root / 'root.bin').write_bytes(b'abc')
+    (root / 'sub' / 'child.txt').write_bytes(b'abc')
+    (root / 'sub' / 'deep' / 'leaf.txt').write_bytes(b'abc')
+    return root
+
+
+@pytest.mark.parametrize(
+    ('options', 'expected'),
+    [
+        (['-s'], {'root.txt'}),
+        (['--scan'], {'root.txt'}),
+        (['-s', '-R'], {'root.txt', 'sub/child.txt', 'sub/deep/leaf.txt'}),
+        (['--scan', '--recursive'], {'root.txt', 'sub/child.txt', 'sub/deep/leaf.txt'}),
+        (['-s', '--max-depth', '0'], {'root.txt'}),
+        (['-s', '--max-depth', '1'], {'root.txt', 'sub/child.txt'}),
+        (['-s', '-R', '--max-depth', '1'], {'root.txt', 'sub/child.txt'}),
+        (['-s', '--max-depth', '2'], {'root.txt', 'sub/child.txt', 'sub/deep/leaf.txt'}),
+    ],
+)
+def test_scan_mode(scan_tree: Path, tmp_path: Path, options: list[str], expected: set[str]) -> None:
+    config = tmp_path / 'rules.json'
+    _write_config(config, {'*.txt': {'size': 3}}, {'match_with': 'glob'})
+    result = CliRunner().invoke(app, ['-r', str(config), *options, str(scan_tree)])
+    assert result.exit_code == 0
+    assert set(result.stdout.splitlines()) == expected
+    assert result.stderr == ''
+
+
+@pytest.mark.parametrize(
+    ('options', 'target'),
+    [
+        (['-s'], 'file'),
+        (['-s'], 'missing'),
+        ([], 'directory'),
+        (['-R'], 'file'),
+        (['--max-depth', '1'], 'file'),
+        (['-s', '--max-depth', '-1'], 'directory'),
+    ],
+)
+def test_invalid_scan_options(tmp_path: Path, options: list[str], target: str) -> None:
+    root = tmp_path / 'scan'
+    root.mkdir()
+    path = root / 'file.txt'
+    path.write_bytes(b'abc')
+    config = tmp_path / 'rules.json'
+    _write_config(config, {})
+    arguments = ['-r', str(config), *options]
+
+    if target == 'file':
+        arguments.append(str(path))
+    elif target == 'directory':
+        arguments.append(str(root))
+
+    result = CliRunner().invoke(app, arguments, input='')
+    assert result.exit_code == 2
+    assert result.stdout == ''
+
+
+def test_scan_without_matches(scan_tree: Path, tmp_path: Path) -> None:
+    config = tmp_path / 'rules.json'
+    _write_config(config, {'*.txt': 4}, {'match_with': 'glob'})
+    result = CliRunner().invoke(app, ['-r', str(config), '-s', '-R', str(scan_tree)])
+    assert result.exit_code == 1
+    assert result.stdout == ''
+    assert result.stderr == ''
+
+
+def test_scan_matches_absolute_path_but_prints_relative(scan_tree: Path, tmp_path: Path) -> None:
+    selected = scan_tree / 'sub' / 'child.txt'
+    config = tmp_path / 'rules.json'
+    _write_config(config, {selected.as_posix(): None}, {'match_part': 'path'})
+    result = CliRunner().invoke(app, ['-r', str(config), '-s', '-R', str(scan_tree)])
+    assert result.exit_code == 0
+    assert result.stdout == 'sub/child.txt\n'
+
+
+def test_relative_scan_root(scan_tree: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    config = tmp_path / 'rules.json'
+    _write_config(config, {'*.txt': None}, {'match_with': 'glob'})
+    monkeypatch.chdir(scan_tree.parent)
+    result = CliRunner().invoke(app, ['-r', str(config), '-s', scan_tree.name])
+    assert result.exit_code == 0
+    assert result.stdout == 'root.txt\n'
+
+
+def test_scan_error_is_reported(scan_tree: Path, tmp_path: Path) -> None:
+    config = tmp_path / 'rules.json'
+    _write_config(config, {})
+
+    with patch('matchfile.scanning.os.scandir', side_effect=PermissionError('Read denied')):
+        result = CliRunner().invoke(app, ['-r', str(config), '-s', str(scan_tree)])
+
+    assert result.exit_code == 2
+    assert result.stdout == ''
+    assert 'Cannot scan' in result.stderr
+
+
+@pytest.fixture
+def deletions(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> list[Path]:
+    """Audit real deletions and confine them to this test's temporary directory."""
+    original_unlink = Path.unlink
+    output = sys.stdout
+    deleted: list[Path] = []
+
+    def audited_unlink(path: Path, missing_ok: bool = False) -> None:
+        target = path.resolve()
+
+        if not target.is_relative_to(tmp_path.resolve()):
+            raise AssertionError(f'Deletion outside the test directory: {target}')
+
+        print(f'Test deletion target: {target}', file=output, flush=True)
+        original_unlink(path, missing_ok=missing_ok)
+        deleted.append(target)
+
+    monkeypatch.setattr(Path, 'unlink', audited_unlink)
+    return deleted
+
+
+@pytest.mark.parametrize(
+    ('rule', 'delete', 'code', 'remains'),
+    [
+        ({'sha1': SHA1}, True, 0, False),
+        (3, True, 0, False),
+        (4, True, 1, True),
+        (None, False, 0, True),
+    ],
+)
+def test_delete_predicate(
+        tmp_path: Path,
+        deletions: list[Path],
+        rule: object,
+        delete: bool,
+        code: int,
+        remains: bool,
+    ) -> None:  # fmt: skip  # Preserve the project's multiline parameter indentation.
+    path = tmp_path / 'sample.txt'
+    path.write_bytes(b'abc')
+    config = tmp_path / 'rules.json'
+    _write_config(config, {path.name: rule})
+    arguments = ['-r', str(config), str(path)]
+
+    if delete:
+        arguments.append('--delete')
+
+    result = CliRunner().invoke(app, arguments)
+    assert result.exit_code == code
+    assert path.exists() is remains
+    assert result.stdout == (f'Deleted: {path}\n' if delete and code == 0 else '')
+    assert result.stderr == ''
+    assert len(deletions) == (0 if remains else 1)
+    assert config.is_file()
+
+
+def test_delete_pipeline(tmp_path: Path, deletions: list[Path]) -> None:
+    selected = tmp_path / 'first file.txt'
+    rejected = tmp_path / 'second.txt'
+    last = tmp_path / 'third.txt'
+    selected.write_bytes(b'abc')
+    rejected.write_bytes(b'wrong')
+    last.write_bytes(b'abc')
+    config = tmp_path / 'rules.json'
+    _write_config(config, {selected.name: {'sha1': SHA1}, rejected.name: 3, last.name: 3})
+    result = CliRunner().invoke(app, ['-r', str(config), '--delete'], input=f'{selected}\n{rejected}\n{last}\n')
+    assert result.exit_code == 0
+    assert result.stdout == f'Deleted: {selected}\nDeleted: {last}\n'
+    assert result.stderr == ''
+    assert deletions == [selected, last]
+    assert rejected.read_bytes() == b'wrong'
+    assert config.is_file()
+
+
+@pytest.mark.parametrize(
+    ('options', 'deleted'),
+    [
+        ([], {'root.txt'}),
+        (['-R'], {'root.txt', 'sub/child.txt', 'sub/deep/leaf.txt'}),
+        (['--max-depth', '1'], {'root.txt', 'sub/child.txt'}),
+    ],
+)
+def test_scan_delete(
+        scan_tree: Path,
+        tmp_path: Path,
+        deletions: list[Path],
+        options: list[str],
+        deleted: set[str],
+    ) -> None:  # fmt: skip  # Preserve the project's multiline parameter indentation.
+    config = tmp_path / 'rules.json'
+    _write_config(config, {'*.txt': {'size': 3}}, {'match_with': 'glob'})
+    result = CliRunner().invoke(app, ['-r', str(config), '-s', '--delete', *options, str(scan_tree)])
+    assert result.exit_code == 0
+    assert set(result.stdout.splitlines()) == {f'Deleted: {name}' for name in deleted}
+    assert result.stderr == ''
+    assert {path.relative_to(scan_tree).as_posix() for path in deletions} == deleted
+    assert (scan_tree / 'root.bin').read_bytes() == b'abc'
+    assert (scan_tree / 'sub' / 'deep').is_dir()
+    assert config.is_file()
+
+    for name in ('root.txt', 'sub/child.txt', 'sub/deep/leaf.txt'):
+        assert (scan_tree / name).exists() is (name not in deleted)
+
+
+def test_delete_failure_is_reported(tmp_path: Path) -> None:
+    path = tmp_path / 'sample.txt'
+    path.write_bytes(b'abc')
+    config = tmp_path / 'rules.json'
+    _write_config(config, {path.name: 3})
+
+    with patch.object(Path, 'unlink', autospec=True, side_effect=PermissionError('Delete denied')) as unlink:
+        result = CliRunner().invoke(app, ['-r', str(config), '--delete', str(path)])
+        unlink.assert_called_once_with(path)
+
+    assert result.exit_code == 2
+    assert result.stdout == ''
+    assert 'Cannot delete' in result.stderr
+    assert path.read_bytes() == b'abc'
+
+
+def test_delete_validates_all_configs_first(tmp_path: Path) -> None:
+    path = tmp_path / 'sample.txt'
+    path.write_bytes(b'abc')
+    first = tmp_path / 'first.json'
+    second = tmp_path / 'second.json'
+    _write_config(first, {path.name: None})
+    _write_config(second, {path.name: {'unknown': None}})
+
+    with patch.object(Path, 'unlink', autospec=True) as unlink:
+        result = CliRunner().invoke(app, ['-r', str(first), '-r', str(second), '--delete', str(path)])
+        unlink.assert_not_called()
+
+    assert result.exit_code == 2
+    assert result.stdout == ''
+    assert path.read_bytes() == b'abc'
+
+
+def test_delete_does_not_run_after_match_error(tmp_path: Path) -> None:
+    path = tmp_path / 'sample.txt'
+    path.write_bytes(b'abc')
+    config = tmp_path / 'rules.json'
+    _write_config(config, {path.name: None})
+
+    with (
+        patch('matchfile.cli.matches_file', side_effect=PermissionError('Read denied')),
+        patch.object(Path, 'unlink', autospec=True) as unlink,
+    ):
+        result = CliRunner().invoke(app, ['-r', str(config), '--delete', str(path)])
+        unlink.assert_not_called()
+
+    assert result.exit_code == 2
+    assert result.stdout == ''
+    assert 'Cannot match' in result.stderr
+    assert path.read_bytes() == b'abc'
