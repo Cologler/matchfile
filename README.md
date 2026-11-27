@@ -4,17 +4,16 @@ Match files against JSON rules using Python 3.15, uv, and Typer.
 
 ## Usage
 
-Synchronize the environment with `uv sync --group dev`. Both `match` and
-`matchfile` expose the same CLI; use `uv run match` inside the project.
+Synchronize the environment with `uv sync --group dev`. Use `uv run matchfile` inside the project.
 
 ```bash
-ls | match -r rule.json | other-command
+ls | matchfile -r rule.json | other-command
 
-if match -r rule.json file; then
+if matchfile -r rule.json file; then
     echo "Matched"
 fi
 
-match -r first.json --rule second.json file
+matchfile -r first.json --rule second.json file
 ```
 
 With a FILE argument, the command acts as a quiet predicate. Without FILE, it
@@ -28,7 +27,7 @@ directory scanning, and `Deleted: <path>` messages. A single file predicate
 remains quiet unless `--delete` is also used.
 
 ```bash
-match -r rule.json -s --abspath ./downloads
+matchfile -r rule.json -s --abspath ./downloads
 ```
 
 Pass multiple rule files by repeating `--rule` or `-r`. They are combined with OR.
@@ -51,7 +50,7 @@ return 2, even if other files matched or `--exit-zero` is set. Directory enumera
 errors still stop traversal and return 2.
 
 ```bash
-match -r rule.json -s --exit-zero ./downloads
+matchfile -r rule.json -s --exit-zero ./downloads
 ```
 
 Hash progress is shown on stderr when it is a terminal, keeping stdout usable in
@@ -64,9 +63,9 @@ that directory. Output uses `/` separators, without the scan-root prefix.
 Scanning does not consume stdin and requires an explicit directory argument.
 
 ```bash
-match -r rule.json -s ./downloads
-match -r rule.json -s -R ./downloads
-match -r rule.json -s --max-depth 2 ./downloads
+matchfile -r rule.json -s ./downloads
+matchfile -r rule.json -s -R ./downloads
+matchfile -r rule.json -s --max-depth 2 ./downloads
 ```
 
 By default, only files directly inside PATH are scanned. `--recursive` / `-R`
@@ -92,9 +91,9 @@ Add `--delete` to delete a file only after its content rule matches.
 This option works with a file argument, stdin paths, and directory scanning:
 
 ```bash
-match -r rule.json --delete file
-ls | match -r rule.json --delete
-match -r rule.json -s -R --delete ./downloads
+matchfile -r rule.json --delete file
+ls | matchfile -r rule.json --delete
+matchfile -r rule.json -s -R --delete ./downloads
 ```
 
 Deletion mode writes `Deleted: <path>` to stdout only after each successful

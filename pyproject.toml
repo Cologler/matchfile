@@ -9,7 +9,6 @@ dependencies = [
 ]
 
 [project.scripts]
-match = "matchfile.cli:app"
 matchfile = "matchfile.cli:app"
 
 [build-system]
