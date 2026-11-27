@@ -8,8 +8,18 @@ import pytest
 from typer.testing import CliRunner
 
 from matchfile.cli import app
+from matchfile.config import MatchOptionsData, RuleConfigData
 
 SHA1 = 'a9993e364706816aba3e25717850c26c9cd0d89d'
+
+
+def _write_config(path: Path, rules: dict[str, object], options: MatchOptionsData | None = None) -> None:
+    data: RuleConfigData = {'rules': rules}
+
+    if options is not None:
+        data['config'] = options
+
+    path.write_text(json.dumps(data), encoding='utf-8')
 
 
 @pytest.mark.parametrize(('rule', 'exit_code'), [(None, 0), ({'sha1': SHA1}, 0), (4, 1)])
@@ -17,7 +27,7 @@ def test_predicate(tmp_path: Path, rule: object, exit_code: int) -> None:
     path = tmp_path / 'sample.txt'
     path.write_bytes(b'abc')
     config = tmp_path / 'rules.json'
-    config.write_text(json.dumps({path.name: rule}), encoding='utf-8')
+    _write_config(config, {path.name: rule})
     result = CliRunner().invoke(app, ['-r', str(config), str(path)])
     assert result.exit_code == exit_code
     assert result.output == ''
@@ -28,8 +38,8 @@ def test_multiple_configs_use_or(tmp_path: Path) -> None:
     path.write_bytes(b'abc')
     first = tmp_path / 'first.json'
     second = tmp_path / 'second.json'
-    first.write_text(json.dumps({path.name: 4}), encoding='utf-8')
-    second.write_text(json.dumps({path.name: {'sha1': SHA1}}), encoding='utf-8')
+    _write_config(first, {path.name: 4})
+    _write_config(second, {path.name: {'sha1': SHA1}})
     result = CliRunner().invoke(app, ['--rule', str(first), '-r', str(second), str(path)])
     assert result.exit_code == 0
     assert result.output == ''
@@ -43,7 +53,7 @@ def test_pipeline_preserves_matching_paths(tmp_path: Path) -> None:
     second.write_bytes(b'wrong')
     third.write_bytes(b'abc')
     config = tmp_path / 'rules.json'
-    config.write_text(json.dumps({first.name: {'sha1': SHA1}, second.name: 3, third.name: 3}), encoding='utf-8')
+    _write_config(config, {first.name: {'sha1': SHA1}, second.name: 3, third.name: 3})
     result = CliRunner().invoke(
         app,
         ['-r', str(config)],
@@ -55,13 +65,13 @@ def test_pipeline_preserves_matching_paths(tmp_path: Path) -> None:
 
 def test_pipeline_without_matches(tmp_path: Path) -> None:
     config = tmp_path / 'rules.json'
-    config.write_text('{}', encoding='utf-8')
+    _write_config(config, {})
     result = CliRunner().invoke(app, ['-r', str(config)], input=f'{tmp_path / "missing.txt"}\n')
     assert result.exit_code == 1
     assert result.output == ''
 
 
-@pytest.mark.parametrize('content', ['{', '[]', 'null'])
+@pytest.mark.parametrize('content', ['{', '[]', 'null', '{"sample.txt": null}'])
 def test_invalid_config(tmp_path: Path, content: str) -> None:
     config = tmp_path / 'rules.json'
     config.write_text(content, encoding='utf-8')
@@ -74,7 +84,7 @@ def test_hash_read_error(tmp_path: Path) -> None:
     path = tmp_path / 'sample.txt'
     path.write_bytes(b'abc')
     config = tmp_path / 'rules.json'
-    config.write_text(json.dumps({path.name: {'sha1': SHA1}}), encoding='utf-8')
+    _write_config(config, {path.name: {'sha1': SHA1}})
 
     with patch('matchfile.cli.matches_file', side_effect=PermissionError('Read denied')):
         result = CliRunner().invoke(app, ['-r', str(config), str(path)])
@@ -97,9 +107,59 @@ def test_hash_read_error(tmp_path: Path) -> None:
 )
 def test_invalid_rule_content(tmp_path: Path, parameter: object, message: str) -> None:
     config = tmp_path / 'rules.json'
-    config.write_text(json.dumps({'sample.txt': parameter}), encoding='utf-8')
+    _write_config(config, {'sample.txt': parameter})
     result = CliRunner().invoke(app, ['-r', str(config)], input='')
     assert result.exit_code == 2
     assert result.stdout == ''
     assert 'rules.json' in result.stderr
     assert message in result.stderr
+
+
+@pytest.mark.parametrize(
+    ('options', 'pattern'),
+    [
+        ({'match_with': 'glob', 'ignorecase': True}, '*.TXT'),
+        ({'match_part': 'stem', 'match_with': 'regex'}, 'sample'),
+        ({'match_part': 'ext'}, '.txt'),
+        ({'match_part': 'path', 'match_with': 'regex'}, r'.*/sample\.txt'),
+    ],
+)
+def test_configured_key_matching(tmp_path: Path, options: MatchOptionsData, pattern: str) -> None:
+    path = tmp_path / 'sample.txt'
+    path.write_bytes(b'abc')
+    config = tmp_path / 'rules.json'
+    _write_config(config, {pattern: {'size': 3}}, options)
+    result = CliRunner().invoke(app, ['-r', str(config), str(path)])
+    assert result.exit_code == 0
+    assert result.output == ''
+
+
+def test_glob_pipeline(tmp_path: Path) -> None:
+    selected = tmp_path / 'sample.TXT'
+    rejected = tmp_path / 'sample.bin'
+    selected.write_bytes(b'abc')
+    rejected.write_bytes(b'abc')
+    config = tmp_path / 'rules.json'
+    _write_config(config, {'*.txt': None}, {'match_with': 'glob', 'ignorecase': True})
+    result = CliRunner().invoke(app, ['-r', str(config)], input=f'{rejected}\n{selected}\n')
+    assert result.exit_code == 0
+    assert result.output == f'{selected}\n'
+
+
+@pytest.mark.parametrize(
+    'options',
+    [
+        {'match_part': 'unknown'},
+        {'match_with': 'unknown'},
+        {'ignorecase': 'false'},
+        {'unknown': True},
+        {'match_with': 'regex'},
+    ],
+)
+def test_invalid_matching_settings(tmp_path: Path, options: object) -> None:
+    config = tmp_path / 'rules.json'
+    config.write_text(json.dumps({'config': options, 'rules': {'[': None}}), encoding='utf-8')
+    result = CliRunner().invoke(app, ['-r', str(config)], input='')
+    assert result.exit_code == 2
+    assert result.stdout == ''
+    assert 'rules.json' in result.stderr

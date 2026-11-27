@@ -3,13 +3,15 @@
 import hashlib
 import io
 import os
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from rich.console import Console
 from rich.progress import BarColumn, DownloadColumn, Progress, TextColumn, TimeRemainingColumn, TransferSpeedColumn
 
+from .config import RuleConfig
+from .key_matching import match_text
 from .rules import AllRule, AnyRule, BoolRule, HashRule, Rule, SizeRule
 
 
@@ -88,15 +90,20 @@ def matches_rule(path: Path, rule: Rule, *, show_progress: bool = False) -> bool
 
 def matches_file(
         path: Path,
-        configs: Iterable[Mapping[str, Rule]],
+        configs: Iterable[RuleConfig],
         *,
         show_progress: bool = False,
     ) -> bool:  # fmt: skip  # Preserve the project's multiline parameter indentation.
-    """Select parsed rules by exact basename and combine configurations with OR."""
+    """Select parsed rules by configured key matching and combine them with OR."""
 
     if not path.is_file():
         return False
 
-    rules = tuple(config[path.name] for config in configs if path.name in config)
-    # Collect across all configurations before evaluating so OR branches share digests.
-    return matches_rule(path, AnyRule(rules), show_progress=show_progress)
+    rules: list[Rule] = []
+
+    for config in configs:
+        value = match_text(path, config.options.match_part)
+        rules.extend(entry.rule for entry in config.entries if entry.matcher.matches(value))
+
+    # Collect across all matching keys before evaluating so OR branches share digests.
+    return matches_rule(path, AnyRule(tuple(rules)), show_progress=show_progress)

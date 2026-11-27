@@ -7,24 +7,21 @@ from typing import Annotated
 
 import typer
 
+from .config import RuleConfig, parse_config
 from .matching import matches_file
-from .rules import Rule, create_rule
 
 app = typer.Typer()
 
 
-def _load_rules(path: Path) -> dict[str, Rule]:
+def _load_rules(path: Path) -> RuleConfig:
     try:
         config: object = json.loads(path.read_text(encoding='utf-8'))
     except (OSError, UnicodeError, json.JSONDecodeError) as exc:
         raise typer.BadParameter(f'Cannot read {path}: {exc}', param_hint='--rule / -r') from exc
 
-    if not isinstance(config, dict):
-        raise typer.BadParameter(f'{path}: expected a JSON object keyed by filename.', param_hint='--rule / -r')
-
     try:
-        return {name: create_rule(parameter) for name, parameter in config.items()}
-    except ValueError as exc:
+        return parse_config(config)
+    except (ValueError, TypeError) as exc:
         raise typer.BadParameter(f'{path}: {exc}', param_hint='--rule / -r') from exc
 
 

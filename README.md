@@ -19,11 +19,11 @@ match -r first.json --rule second.json file
 
 With a FILE argument, the command acts as a quiet predicate. Without FILE, it
 reads newline-delimited paths from stdin and writes only matching paths to stdout,
-preserving their order and spelling. Relative paths use the current directory.
+preserving their order and spelling. Relative input paths use the current directory.
 Blank input lines, directories, and missing paths in stdin are skipped.
 
 Pass multiple rule files by repeating `--rule` or `-r`. They are combined with OR.
-All configuration files are loaded before matching.
+All configuration files are loaded and patterns compiled before matching.
 
 Exit codes:
 
@@ -34,31 +34,84 @@ Exit codes:
 Hash progress is shown on stderr when it is a terminal, keeping stdout usable in
 pipelines. Size-only rules do not display progress.
 
-## Rules
+## Configuration
 
-A configuration is a JSON object whose keys are exact, case-sensitive file
-basenames:
+A rule file contains a required `rules` mapping and optional `config` settings.
+The old flat filename-to-rule format is no longer accepted.
 
 ```json
 {
-    "sample.txt": {
-        "size": 3,
-        "md5": "900150983cd24fb0d6963f7d28e17f72",
-        "sha1": "a9993e364706816aba3e25717850c26c9cd0d89d",
-        "sha256": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    "config": {
+        "match_part": "name",
+        "match_with": "glob",
+        "ignorecase": true
     },
-    "other.txt": [123, {"sha1": "a9993e364706816aba3e25717850c26c9cd0d89d"}],
-    "any-content.txt": null
+    "rules": {
+        "*.txt": {"size": 3},
+        "readme.*": null
+    }
 }
 ```
 
-A dictionary rule combines its named rules with AND. Supported names are
-`size` (bytes), `md5`, `sha1`, and `sha256`. An empty dictionary matches any
-file with that configured name. Unknown rule names and invalid parameter types
-are configuration errors: parsing raises ValueError and the CLI exits with code 2.
+Settings apply to every key in that file. Missing settings default to
+`match_part: "name"`, `match_with: "equal"`, and `ignorecase: false`.
+
+For `/data/archive.tar.gz`, the supported `match_part` values select:
+
+| Value | Selected text |
+| --- | --- |
+| `name` | `archive.tar.gz` |
+| `path` | Absolute path using `/` separators |
+| `stem` | `archive.tar` |
+| `ext` | `.gz` |
+
+Relative paths are made absolute for `path` matching without resolving symlinks.
+Extension matching includes the leading dot; a filename without an extension
+has an empty extension.
+
+Supported `match_with` values:
+
+- `equal`: compare the entire selected text literally.
+- `regex`: match the entire selected text with a regular expression.
+- `glob`: path-aware wildcards. `*` does not cross `/`; `**` can span
+  directories. Wildcards also match names beginning with a dot.
+- `wildcard`: string wildcards (`*`, `?`, `[abc]`, `[!abc]`);
+  `*` can cross `/`.
+
+For example, `*.txt` matches `dir/sample.txt` in `wildcard` mode, but not
+in `glob` mode. Use `**/*.txt` for the latter. Path patterns use `/`
+even on Windows. Case sensitivity is always controlled by `ignorecase`,
+independently of operating-system defaults.
+
+Unknown configuration fields, unknown option values, incorrect types, and
+invalid regular expressions are configuration errors and exit with code 2.
+
+## Content Rules
+
+Every matching key contributes its content rule. Those rules are combined with
+OR, including matches from different configuration files.
+
+A dictionary content rule combines its named rules with AND. Supported names
+are `size` (bytes), `md5`, `sha1`, and `sha256`:
+
+```json
+{
+    "rules": {
+        "sample.txt": {
+            "size": 3,
+            "md5": "900150983cd24fb0d6963f7d28e17f72",
+            "sha1": "a9993e364706816aba3e25717850c26c9cd0d89d",
+            "sha256": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        }
+    }
+}
+```
+
+An empty dictionary content rule matches any selected file. Unknown rule names
+and invalid parameter types raise ValueError during parsing and exit with code 2.
 The named `size` rule requires an integer; a JSON boolean is not accepted.
 
-Legacy shorthand rules remain supported:
+Shorthand content rules remain supported:
 
 - `null`: match any content.
 - Integer: match the file size in bytes.
@@ -68,11 +121,11 @@ Legacy shorthand rules remain supported:
   nested arrays. An empty array never matches.
 
 Hash comparisons ignore letter case. For compatibility with cleanup-ads.py,
-JSON `true` and `false` act as sizes 1 and 0 respectively. A filename absent
-from all configurations never matches, unlike a filename with a `null` rule.
+standalone JSON `true` and `false` content rules act as sizes 1 and 0 respectively.
+A file for which no keys match never matches, unlike a selected `null` rule.
 
-All hash algorithms needed for a file's selected rules are calculated together
-during one streaming read, even across OR branches and multiple configurations.
+All hash algorithms needed for the selected content rules are calculated together
+during one streaming read, even across overlapping keys and multiple configurations.
 Size checks can short-circuit before reading file contents.
 
 ## Development
