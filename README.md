@@ -82,7 +82,7 @@ Pass multiple rule files by repeating `-r` / `--rule`; rules across all files ar
 
 ### Mode Details
 
-- **Stdin filtering**: Trailing `\r` and `\n` characters are stripped per line. Blank lines, directories, and missing paths are skipped. Relative input paths are resolved against the current working directory.
+- **Stdin filtering**: Trailing `\r` and `\n` characters are stripped per line. Empty lines, directories, and missing paths are skipped. Relative input paths are resolved against the current working directory.
 - **Absolute output (`--abspath`)**: Converts emitted paths (including `Deleting: <path>` lines) to absolute paths with native OS separators without resolving symlinks.
 - **Directory scanning (`--scan` / `-s`)**:
   - Scans only direct files in `PATH` by default (`--max-depth 0`).
@@ -167,7 +167,7 @@ For `/data/archive.tar.gz`:
 | `glob` | Path-aware wildcards (`/` separators even on Windows). `*` does not cross `/`; `**` spans directories; matches names starting with `.`. |
 | `wildcard` | String wildcards (`*`, `?`, `[abc]`, `[!abc]`); `*` can cross `/`. |
 
-For example, `*.txt` matches `dir/sample.txt` in `wildcard` mode, but not in `glob` mode (use `**/*.txt` for `glob`).
+For example, `*.txt` matches `/dir/sample.txt` in `wildcard` mode, but not in `glob` mode (use `**/*.txt` for `glob`).
 
 ### Content Rules
 
@@ -198,7 +198,7 @@ Hash values must contain exactly 32 (`md5`), 40 (`sha1`), or 64 (`sha256`) ASCII
 | --- | --- |
 | `null` | Matches any content for files selected by the key. |
 | Integer | Matches exact file size in bytes (JSON booleans are rejected). |
-| String (32, 40, or 64 chars) | Matches `md5`, `sha1`, or `sha256` hex digest respectively (case-insensitive). Other lengths are configuration errors. |
+| String (32, 40, or 64 chars) | Matches `md5`, `sha1`, or `sha256` hex digest respectively (case-insensitive). Other lengths or non-hex characters are configuration errors. |
 | Array | Matches if any element rule matches (OR). May contain objects and nested arrays; `[]` never matches. |
 
 Example combining path globbing, object rules, and array OR rules:
