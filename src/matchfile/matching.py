@@ -1,7 +1,6 @@
 """Evaluate parsed rules against files using shared streaming hash results."""
 
 import hashlib
-import io
 import os
 from collections.abc import Iterable
 from dataclasses import dataclass, field
@@ -13,6 +12,8 @@ from rich.progress import BarColumn, DownloadColumn, Progress, TextColumn, TimeR
 from .config import RuleConfig
 from .key_matching import match_text
 from .rules import AllRule, AnyRule, BoolRule, HashRule, Rule, SizeRule
+
+HASH_CHUNK_SIZE = 2 * 1024 * 1024
 
 
 def _collect_hashes(rule: Rule) -> set[str]:
@@ -55,7 +56,7 @@ class _FileState:
             ):
                 task = progress.add_task(f'Hashing {self.path.name}', total=os.fstat(stream.fileno()).st_size)
 
-                while chunk := stream.read(io.DEFAULT_BUFFER_SIZE):
+                while chunk := stream.read(HASH_CHUNK_SIZE):
                     for hasher in hashers.values():
                         hasher.update(chunk)
 

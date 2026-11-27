@@ -11,7 +11,7 @@ from rich.console import Console
 
 from matchfile.config import RuleConfig, RuleEntry
 from matchfile.key_matching import KeyMatcher, MatchOptions, MatchPart, MatchWith
-from matchfile.matching import matches_file, matches_rule
+from matchfile.matching import HASH_CHUNK_SIZE, matches_file, matches_rule
 from matchfile.rules import AllRule, AnyRule, BoolRule, HashRule, Rule, SizeRule, create_rule
 
 MD5 = '900150983cd24fb0d6963f7d28e17f72'
@@ -79,7 +79,7 @@ def test_filename_selection_and_config_or(sample_file: Path) -> None:
 
 
 def test_combined_hashes_read_once(tmp_path: Path) -> None:
-    data = b'abc' * io.DEFAULT_BUFFER_SIZE
+    data = b'a' * HASH_CHUNK_SIZE + b'bc'
     path = tmp_path / 'large.bin'
     path.write_bytes(data)
     rule = AllRule(tuple(HashRule(name, hashlib.new(name, data).hexdigest()) for name in ('md5', 'sha1', 'sha256')))
