@@ -136,6 +136,32 @@ def test_size_rule_has_no_hash_progress(sample_file: Path) -> None:
         create_console.assert_not_called()
 
 
+def test_hash_progress_disabled_skips_console_and_progress(sample_file: Path) -> None:
+    with (
+        patch('matchfile.matching.Console') as create_console,
+        patch('matchfile.matching.Progress') as create_progress,
+        patch('matchfile.matching.os.fstat') as fstat,
+    ):
+        assert matches_rule(sample_file, HashRule('sha1', SHA1))
+        create_console.assert_not_called()
+        create_progress.assert_not_called()
+        fstat.assert_not_called()
+
+
+def test_non_terminal_stderr_skips_progress(sample_file: Path) -> None:
+    console = Console(file=io.StringIO(), force_terminal=False)
+
+    with (
+        patch('matchfile.matching.Console', return_value=console) as create_console,
+        patch('matchfile.matching.Progress') as create_progress,
+        patch('matchfile.matching.os.fstat') as fstat,
+    ):
+        assert matches_rule(sample_file, HashRule('sha1', SHA1), show_progress=True)
+        create_console.assert_called_once_with(stderr=True)
+        create_progress.assert_not_called()
+        fstat.assert_not_called()
+
+
 def test_overlapping_keys_share_hashes(sample_file: Path) -> None:
     config = _config(
         {

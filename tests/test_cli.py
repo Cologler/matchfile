@@ -700,3 +700,24 @@ def test_output_broken_pipe_stops_later_files(scan_tree: Path, tmp_path: Path) -
     assert result.stdout == ''
     assert 'Cannot write output' in result.stderr
     assert 'Cannot match' not in result.stderr
+
+
+def test_non_terminal_cli_skips_matching_progress(tmp_path: Path) -> None:
+    first = tmp_path / 'first.txt'
+    second = tmp_path / 'second.txt'
+    first.write_bytes(b'abc')
+    second.write_bytes(b'abc')
+    config = tmp_path / 'rules.json'
+    _write_config(config, {'*.txt': {'sha1': SHA1}}, {'match_with': 'glob'})
+
+    with (
+        patch('matchfile.matching.Console') as create_console,
+        patch('matchfile.matching.Progress') as create_progress,
+    ):
+        result = CliRunner().invoke(app, ['-r', str(config), '-s', str(tmp_path)])
+
+    assert result.exit_code == 0
+    assert set(result.stdout.splitlines()) == {'first.txt', 'second.txt'}
+    assert result.stderr == ''
+    create_console.assert_not_called()
+    create_progress.assert_not_called()

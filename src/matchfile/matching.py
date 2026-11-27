@@ -46,28 +46,31 @@ class _FileState:
     def matches_hash(self, name: str, expected: str) -> bool:
         if self.digests is None:
             hashers = {algorithm: hashlib.new(algorithm) for algorithm in self.algorithms}
-            console = Console(stderr=True)
 
-            with (
-                self.path.open('rb') as stream,
-                Progress(
-                    TextColumn('{task.description}', markup=False),
-                    BarColumn(),
-                    DownloadColumn(),
-                    TransferSpeedColumn(),
-                    TimeRemainingColumn(),
-                    console=console,
-                    transient=True,
-                    disable=not self.show_progress or not console.is_terminal,
-                ) as progress,
-            ):
-                task = progress.add_task(f'Hashing {self.path.name}', total=os.fstat(stream.fileno()).st_size)
+            with self.path.open('rb') as stream:
+                console = Console(stderr=True) if self.show_progress else None
 
-                while chunk := stream.read(HASH_CHUNK_SIZE):
-                    for hasher in hashers.values():
-                        hasher.update(chunk)
+                if console is not None and console.is_terminal:
+                    with Progress(
+                        TextColumn('{task.description}', markup=False),
+                        BarColumn(),
+                        DownloadColumn(),
+                        TransferSpeedColumn(),
+                        TimeRemainingColumn(),
+                        console=console,
+                        transient=True,
+                    ) as progress:
+                        task = progress.add_task(f'Hashing {self.path.name}', total=os.fstat(stream.fileno()).st_size)
 
-                    progress.update(task, advance=len(chunk))
+                        while chunk := stream.read(HASH_CHUNK_SIZE):
+                            for hasher in hashers.values():
+                                hasher.update(chunk)
+
+                            progress.update(task, advance=len(chunk))
+                else:
+                    while chunk := stream.read(HASH_CHUNK_SIZE):
+                        for hasher in hashers.values():
+                            hasher.update(chunk)
 
             self.digests = {algorithm: hasher.hexdigest() for algorithm, hasher in hashers.items()}
 

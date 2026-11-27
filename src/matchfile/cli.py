@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Annotated
 
 import typer
+from rich.console import Console
 
 from .config import RuleConfig, parse_config
 from .matching import matches_file
@@ -139,6 +140,7 @@ def main(
 
     configs = [_load_rules(rule_path) for rule_path in rules]
     depth_limit = max_depth if max_depth is not None else (None if recursive else 0)
+    show_progress = Console(stderr=True).is_terminal
     matched = False
     had_errors = False
     current_path = path
@@ -148,7 +150,7 @@ def main(
             current_path = candidate
 
             try:
-                is_match = matches_file(candidate, configs, show_progress=True)
+                is_match = matches_file(candidate, configs, show_progress=show_progress)
             except OSError as exc:
                 typer.echo(f'Cannot match {candidate}: {exc}', err=True)
                 had_errors = True
