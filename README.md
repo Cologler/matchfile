@@ -25,11 +25,20 @@ Blank input lines, directories, and missing paths in stdin are skipped.
 Pass multiple rule files by repeating `--rule` or `-r`. They are combined with OR.
 All configuration files are loaded and patterns compiled before matching.
 
-Exit codes:
+Default exit codes:
 
 - `0`: the file matched, or at least one stdin path matched.
 - `1`: no files matched.
 - `2`: invalid arguments, invalid configuration, or a file read/deletion error.
+
+Use `--exit-zero` to return 0 when a completed run finds no matches. This
+applies to file predicates, stdin filtering, scanning, and deletion mode.
+Arguments, configuration, read, traversal, and deletion errors still return 2.
+The option changes only the exit code; it does not change stdout or stderr.
+
+```bash
+match -r rule.json -s --exit-zero ./downloads
+```
 
 Hash progress is shown on stderr when it is a terminal, keeping stdout usable in
 pipelines. Size-only rules do not display progress.
@@ -60,7 +69,7 @@ Windows junctions are not traversed, avoiding cycles. Hidden files are included.
 
 Rules match each discovered file normally, so `match_part: "path"` still uses
 the absolute path even though stdout contains relative paths. Files are emitted
-in traversal order without sorting. Exit codes remain 0 for any match, 1 for
+in traversal order without sorting. Default exit codes remain 0 for any match, 1 for
 no matches, and 2 for configuration, traversal, file-read, or deletion errors.
 
 ## Delete Matching Files

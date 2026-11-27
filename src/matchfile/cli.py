@@ -72,6 +72,7 @@ def main(
             typer.Option('--max-depth', min=0, help='Scan at most N subdirectory levels; requires --scan. Zero scans PATH only.'),
         ] = None,
         delete: Annotated[bool, typer.Option('--delete', help='Delete matching files after verification.')] = False,
+        exit_zero: Annotated[bool, typer.Option('--exit-zero', help='Return 0 when no files match; errors still return 2.')] = False,
     ) -> None:  # fmt: skip  # Preserve the project's multiline parameter indentation.
     """Test a file quietly, filter stdin paths, or scan a directory."""
 
@@ -109,4 +110,4 @@ def main(
         typer.echo(f'Cannot {description}: {exc}', err=True)
         raise typer.Exit(code=2) from exc
 
-    raise typer.Exit(code=0 if matched else 1)
+    raise typer.Exit(code=0 if exit_zero or matched else 1)

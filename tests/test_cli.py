@@ -422,3 +422,115 @@ def test_delete_does_not_run_after_match_error(tmp_path: Path) -> None:
     assert result.stdout == ''
     assert 'Cannot match' in result.stderr
     assert path.read_bytes() == b'abc'
+
+
+@pytest.mark.parametrize('rule', [3, 4])
+def test_exit_zero_predicate(tmp_path: Path, rule: object) -> None:
+    path = tmp_path / 'sample.txt'
+    path.write_bytes(b'abc')
+    config = tmp_path / 'rules.json'
+    _write_config(config, {path.name: rule})
+    result = CliRunner().invoke(app, ['-r', str(config), '--exit-zero', str(path)])
+    assert result.exit_code == 0
+    assert result.stdout == ''
+    assert result.stderr == ''
+    assert path.read_bytes() == b'abc'
+
+
+@pytest.mark.parametrize(('rule', 'selected'), [(3, True), (4, False)])
+def test_exit_zero_pipeline(tmp_path: Path, rule: object, selected: bool) -> None:
+    path = tmp_path / 'sample.txt'
+    path.write_bytes(b'abc')
+    config = tmp_path / 'rules.json'
+    _write_config(config, {path.name: rule})
+    result = CliRunner().invoke(app, ['-r', str(config), '--exit-zero'], input=f'{path}\n')
+    assert result.exit_code == 0
+    assert result.stdout == (f'{path}\n' if selected else '')
+    assert result.stderr == ''
+
+
+def test_exit_zero_empty_input(tmp_path: Path) -> None:
+    config = tmp_path / 'rules.json'
+    _write_config(config, {})
+    result = CliRunner().invoke(app, ['-r', str(config), '--exit-zero'], input='')
+    assert result.exit_code == 0
+    assert result.stdout == ''
+    assert result.stderr == ''
+
+
+@pytest.mark.parametrize('delete', [False, True])
+def test_exit_zero_scan(scan_tree: Path, tmp_path: Path, deletions: list[Path], delete: bool) -> None:
+    config = tmp_path / 'rules.json'
+    _write_config(config, {'*.txt': 4}, {'match_with': 'glob'})
+    arguments = ['-r', str(config), '-s', '-R', '--exit-zero', str(scan_tree)]
+
+    if delete:
+        arguments.append('--delete')
+
+    result = CliRunner().invoke(app, arguments)
+    assert result.exit_code == 0
+    assert result.stdout == ''
+    assert result.stderr == ''
+    assert deletions == []
+
+    for name in ('root.txt', 'root.bin', 'sub/child.txt', 'sub/deep/leaf.txt'):
+        assert (scan_tree / name).read_bytes() == b'abc'
+
+
+@pytest.mark.parametrize(
+    'content',
+    [
+        '{',
+        '{"rules": {"sample.txt": {"unknown": null}}}',
+        '{"config": {"ignorecase": "false"}, "rules": {}}',
+    ],
+)
+def test_exit_zero_keeps_configuration_errors(tmp_path: Path, content: str) -> None:
+    config = tmp_path / 'rules.json'
+    config.write_text(content, encoding='utf-8')
+    result = CliRunner().invoke(app, ['-r', str(config), '--exit-zero'], input='')
+    assert result.exit_code == 2
+    assert result.stdout == ''
+    assert result.stderr
+
+
+@pytest.mark.parametrize('options', [['--unknown'], ['--scan'], ['--recursive'], ['--max-depth', '-1']])
+def test_exit_zero_keeps_argument_errors(tmp_path: Path, options: list[str]) -> None:
+    config = tmp_path / 'rules.json'
+    _write_config(config, {})
+    result = CliRunner().invoke(app, ['-r', str(config), '--exit-zero', *options], input='')
+    assert result.exit_code == 2
+    assert result.stdout == ''
+    assert result.stderr
+
+
+@pytest.mark.parametrize(
+    ('option', 'patch_target'),
+    [
+        ('', 'matchfile.cli.matches_file'),
+        ('--scan', 'matchfile.scanning.os.scandir'),
+        ('--delete', 'pathlib.Path.unlink'),
+    ],
+)
+def test_exit_zero_keeps_io_errors(tmp_path: Path, option: str, patch_target: str) -> None:
+    root = tmp_path / 'scan'
+    root.mkdir()
+    path = root / 'sample.txt'
+    path.write_bytes(b'abc')
+    config = tmp_path / 'rules.json'
+    _write_config(config, {path.name: None})
+    arguments = ['-r', str(config), '--exit-zero']
+
+    if option:
+        arguments.append(option)
+
+    arguments.append(str(root if option == '--scan' else path))
+
+    with patch(patch_target, side_effect=PermissionError('Operation denied')) as operation:
+        result = CliRunner().invoke(app, arguments)
+        operation.assert_called_once()
+
+    assert result.exit_code == 2
+    assert result.stdout == ''
+    assert result.stderr
+    assert path.read_bytes() == b'abc'
