@@ -22,6 +22,15 @@ reads newline-delimited paths from stdin and writes only matching paths to stdou
 preserving their order and spelling. Relative input paths use the current directory.
 Blank input lines, directories, and missing paths in stdin are skipped.
 
+Use `--abspath` to convert output paths to absolute paths using native path
+separators, without resolving symlinks. This applies to stdin filtering,
+directory scanning, and `Deleted: <path>` messages. A single file predicate
+remains quiet unless `--delete` is also used.
+
+```bash
+match -r rule.json -s --abspath ./downloads
+```
+
 Pass multiple rule files by repeating `--rule` or `-r`. They are combined with OR.
 All configuration files are loaded and patterns compiled before matching.
 

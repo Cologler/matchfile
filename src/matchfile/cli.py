@@ -73,6 +73,7 @@ def main(
         ] = None,
         delete: Annotated[bool, typer.Option('--delete', help='Delete matching files after verification.')] = False,
         exit_zero: Annotated[bool, typer.Option('--exit-zero', help='Return 0 when no files match; errors still return 2.')] = False,
+        abspath: Annotated[bool, typer.Option('--abspath', help='Convert output paths to absolute paths.')] = False,
     ) -> None:  # fmt: skip  # Preserve the project's multiline parameter indentation.
     """Test a file quietly, filter stdin paths, or scan a directory."""
 
@@ -98,6 +99,9 @@ def main(
             current_path = candidate
 
             if matches_file(candidate, configs, show_progress=True):
+                if abspath and (delete or output is not None):
+                    output = str(candidate.absolute())
+
                 if delete:
                     _delete_file(candidate)
                     typer.echo(f'Deleted: {output if output is not None else candidate}')
