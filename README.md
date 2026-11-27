@@ -117,7 +117,7 @@ Pass multiple rule files by repeating `-r` / `--rule`; rules across all files ar
 
 - All rule files are loaded, validated, and compiled before any matching or deletion begins.
 - If reading or deleting an individual file fails, the error is written to `stderr` and processing continues for remaining files. Any per-file error causes the command to exit with `2` after all files finish, even if other files matched or `--exit-zero` is set. Earlier successful deletions remain completed.
-- Output write errors (such as a broken pipe) and directory enumeration errors stop processing immediately and exit with `2`.
+- Output write errors (such as a broken pipe), `stdin` read errors, and directory enumeration errors stop processing immediately and exit with `2`.
 
 ## Rule File Format
 

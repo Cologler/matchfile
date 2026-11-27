@@ -31,9 +31,19 @@ def _load_rules(path: Path) -> RuleConfig:
 def _input_files(path: Path | None, scan: bool, max_depth: int | None) -> Iterator[tuple[Path, str | None]]:
     if scan:
         assert path is not None
+        active_directory = path
 
-        for candidate in scan_files(path, max_depth):
-            yield candidate, candidate.relative_to(path).as_posix()
+        def _track_directory(directory: Path) -> None:
+            nonlocal active_directory
+            active_directory = directory
+
+        try:
+            for candidate in scan_files(path, max_depth, on_directory=_track_directory):
+                yield candidate, candidate.relative_to(path).as_posix()
+        except OSError as exc:
+            target = exc.filename or active_directory
+            typer.echo(f'Cannot scan {target}: {exc}', err=True)
+            raise typer.Exit(code=2) from exc
 
         return
 
@@ -41,11 +51,15 @@ def _input_files(path: Path | None, scan: bool, max_depth: int | None) -> Iterat
         yield path, None
         return
 
-    for value in sys.stdin:
-        candidate = value.removesuffix('\n').removesuffix('\r')
+    try:
+        for value in sys.stdin:
+            candidate = value.removesuffix('\n').removesuffix('\r')
 
-        if candidate:
-            yield Path(candidate), candidate
+            if candidate:
+                yield Path(candidate), candidate
+    except OSError as exc:
+        typer.echo(f'Cannot read stdin: {exc}', err=True)
+        raise typer.Exit(code=2) from exc
 
 
 def _write_output(message: str) -> None:
@@ -143,43 +157,39 @@ def main(
     show_progress = Console(stderr=True).is_terminal
     matched = False
     had_errors = False
-    current_path = path
 
-    try:
-        for candidate, output in _input_files(path, scan, depth_limit):
-            current_path = candidate
+    for candidate, output in _input_files(path, scan, depth_limit):
+        try:
+            is_match = matches_file(candidate, configs, show_progress=show_progress)
+        except OSError as exc:
+            typer.echo(f'Cannot match {candidate}: {exc}', err=True)
+            had_errors = True
+            continue
 
+        if not is_match:
+            continue
+
+        if abspath and (delete or output is not None):
             try:
-                is_match = matches_file(candidate, configs, show_progress=show_progress)
+                output = str(candidate.absolute())
             except OSError as exc:
                 typer.echo(f'Cannot match {candidate}: {exc}', err=True)
                 had_errors = True
                 continue
 
-            if not is_match:
+        if delete:
+            _write_output(f'Deleting: {output if output is not None else candidate}')
+
+            try:
+                candidate.unlink()
+            except OSError as exc:
+                typer.echo(f'Cannot delete {candidate}: {exc}', err=True)
+                had_errors = True
                 continue
+        elif output is not None:
+            _write_output(output)
 
-            if abspath and (delete or output is not None):
-                output = str(candidate.absolute())
-
-            if delete:
-                _write_output(f'Deleting: {output if output is not None else candidate}')
-
-                try:
-                    candidate.unlink()
-                except OSError as exc:
-                    typer.echo(f'Cannot delete {candidate}: {exc}', err=True)
-                    had_errors = True
-                    continue
-            elif output is not None:
-                _write_output(output)
-
-            matched = True
-
-    except OSError as exc:
-        description = f'scan {path}' if scan else f'match {current_path or "input"}'
-        typer.echo(f'Cannot {description}: {exc}', err=True)
-        raise typer.Exit(code=2) from exc
+        matched = True
 
     if had_errors:
         raise typer.Exit(code=2)

@@ -55,3 +55,9 @@ def test_directory_error_propagates(tree: Path) -> None:
 def test_directory_junctions_are_not_entered(tree: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(Path, 'is_junction', lambda path: path == tree / 'sub')
     assert {path.name for path in scan_files(tree, None)} == {'root.txt', '.hidden'}
+
+
+def test_on_directory_tracks_scanned_directories(tree: Path) -> None:
+    seen: list[Path] = []
+    list(scan_files(tree, None, on_directory=seen.append))
+    assert set(seen) == {tree, tree / 'sub', tree / 'sub' / 'deep'}

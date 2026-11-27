@@ -1,8 +1,12 @@
 """Verify predicate and pipeline modes without touching user files."""
 
+import errno
 import json
+import os
 import sys
+from collections.abc import Iterator
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
@@ -721,3 +725,60 @@ def test_non_terminal_cli_skips_matching_progress(tmp_path: Path) -> None:
     assert result.stderr == ''
     create_console.assert_not_called()
     create_progress.assert_not_called()
+
+
+@pytest.mark.parametrize('exit_zero', [False, True])
+def test_stdin_read_error_after_match_reports_stdin(tmp_path: Path, exit_zero: bool) -> None:
+    first = tmp_path / 'first.txt'
+    first.write_bytes(b'abc')
+    config = tmp_path / 'rules.json'
+    _write_config(config, {'*.txt': {'size': 3}}, {'match_with': 'glob'})
+    arguments = ['-r', str(config)]
+
+    if exit_zero:
+        arguments.append('--exit-zero')
+
+    class _FailingStdin:
+        def isatty(self) -> bool:
+            return False
+
+        def __iter__(self) -> Iterator[str]:
+            yield f'{first}\n'
+            raise OSError('Input interrupted')
+
+    with patch('matchfile.cli.sys', new=SimpleNamespace(stdin=_FailingStdin())):
+        result = CliRunner().invoke(app, arguments)
+
+    assert result.exit_code == 2
+    assert result.stdout == f'{first}\n'
+    assert result.stderr == 'Cannot read stdin: Input interrupted\n'
+    assert str(first) not in result.stderr
+    assert 'Cannot match' not in result.stderr
+
+
+@pytest.mark.parametrize('include_filename', [False, True])
+def test_scan_subdirectory_error_reports_failing_directory(
+        scan_tree: Path,
+        tmp_path: Path,
+        include_filename: bool,
+    ) -> None:  # fmt: skip  # Preserve the project's multiline parameter indentation.
+    config = tmp_path / 'rules.json'
+    _write_config(config, {'*.txt': {'size': 3}}, {'match_with': 'glob'})
+    failing_dir = scan_tree / 'sub'
+    real_scandir = os.scandir
+
+    def failing_scandir(target: Path) -> object:
+        if target == failing_dir:
+            if include_filename:
+                raise PermissionError(errno.EACCES, 'Read denied', str(failing_dir))
+
+            raise PermissionError('Read denied')
+
+        return real_scandir(target)
+
+    with patch('matchfile.scanning.os.scandir', side_effect=failing_scandir):
+        result = CliRunner().invoke(app, ['-r', str(config), '-s', '-R', str(scan_tree)])
+
+    assert result.exit_code == 2
+    assert result.stdout == 'root.txt\n'
+    assert f'Cannot scan {failing_dir}:' in result.stderr

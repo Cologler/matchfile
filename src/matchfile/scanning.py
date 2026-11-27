@@ -1,11 +1,16 @@
 """Enumerate files lazily with an explicit directory-depth limit."""
 
 import os
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
 
-def scan_files(root: Path, max_depth: int | None = 0) -> Iterator[Path]:
+def scan_files(
+        root: Path,
+        max_depth: int | None = 0,
+        *,
+        on_directory: Callable[[Path], None] | None = None,
+    ) -> Iterator[Path]:  # fmt: skip  # Preserve the project's multiline parameter indentation.
     """Yield files below root; depth zero includes only root's direct files."""
 
     if max_depth is not None and max_depth < 0:
@@ -15,6 +20,9 @@ def scan_files(root: Path, max_depth: int | None = 0) -> Iterator[Path]:
 
     while pending:
         directory, depth = pending.pop()
+
+        if on_directory is not None:
+            on_directory(directory)
 
         with os.scandir(directory) as entries:
             for entry in entries:

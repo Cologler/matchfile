@@ -39,7 +39,7 @@
   - Configuration and parse errors raise `ValueError` or `TypeError` in `config.py`/`rules.py`/`key_matching.py`, which `_load_rules` converts into `typer.BadParameter` (exit code `2`) before any matching or deletion begins.
   - Per-file `OSError` during `matches_file` or `candidate.unlink()` prints `Cannot {operation} {candidate}: {exc}` to `stderr`, sets `had_errors = True`, and continues processing later files; the final exit code is `2` even if other files matched or `--exit-zero` is set.
   - `stdout` write errors (including `BrokenPipeError`) in `_write_output` abort immediately with `Cannot write output: {exc}` on `stderr` and exit code `2` before any `candidate.unlink()` runs or later files are processed.
-  - Outer `OSError` during directory enumeration (`os.scandir`) aborts immediately with `Cannot scan {path}: {exc}` on `stderr` and exit code `2`.
+  - Directory enumeration errors (`os.scandir`) abort immediately with `Cannot scan {target}: {exc}` (naming the failing directory or entry) on `stderr` and exit code `2`; `stdin` read errors abort immediately with `Cannot read stdin: {exc}` on `stderr` and exit code `2`.
 
 ## Design Rationale & Legacy Compatibility
 
