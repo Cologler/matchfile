@@ -24,6 +24,11 @@ def _write_config(path: Path, rules: dict[str, object], options: MatchOptionsDat
     path.write_text(json.dumps(data), encoding='utf-8')
 
 
+def _stderr_text(stderr: str) -> str:
+    lines = [line.strip('│').strip() for line in stderr.splitlines()]
+    return ' '.join(line for line in lines if line)
+
+
 @pytest.mark.parametrize(('rule', 'exit_code'), [(None, 0), ({'sha1': SHA1}, 0), (4, 1)])
 def test_predicate(tmp_path: Path, rule: object, exit_code: int) -> None:
     path = tmp_path / 'sample.txt'
@@ -203,11 +208,12 @@ def test_delete_errors_do_not_stop_later_files(
 def test_invalid_rule_content(tmp_path: Path, parameter: object, message: str) -> None:
     config = tmp_path / 'rules.json'
     _write_config(config, {'sample.txt': parameter})
-    result = CliRunner().invoke(app, ['-r', str(config)], input='')
+    result = CliRunner().invoke(app, ['-r', str(config)], input='', env={'COLUMNS': '400'})
     assert result.exit_code == 2
     assert result.stdout == ''
-    assert 'rules.json' in result.stderr
-    assert message in result.stderr
+    stderr = _stderr_text(result.stderr)
+    assert 'rules.json' in stderr
+    assert message in stderr
 
 
 @pytest.mark.parametrize(
@@ -254,10 +260,10 @@ def test_glob_pipeline(tmp_path: Path) -> None:
 def test_invalid_matching_settings(tmp_path: Path, options: object) -> None:
     config = tmp_path / 'rules.json'
     config.write_text(json.dumps({'config': options, 'rules': {'[': None}}), encoding='utf-8')
-    result = CliRunner().invoke(app, ['-r', str(config)], input='')
+    result = CliRunner().invoke(app, ['-r', str(config)], input='', env={'COLUMNS': '400'})
     assert result.exit_code == 2
     assert result.stdout == ''
-    assert 'rules.json' in result.stderr
+    assert 'rules.json' in _stderr_text(result.stderr)
 
 
 @pytest.fixture
