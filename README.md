@@ -197,7 +197,7 @@ Hash values must contain exactly 32 (`md5`), 40 (`sha1`), or 64 (`sha256`) ASCII
 | Rule value | Behavior |
 | --- | --- |
 | `null` | Matches any content for files selected by the key. |
-| Integer | Matches exact file size in bytes. |
+| Integer | Matches exact file size in bytes (JSON booleans are rejected). |
 | String (32, 40, or 64 chars) | Matches `md5`, `sha1`, or `sha256` hex digest respectively (case-insensitive). Other lengths are configuration errors. |
 | Array | Matches if any element rule matches (OR). May contain objects and nested arrays; `[]` never matches. |
 

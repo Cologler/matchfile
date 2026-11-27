@@ -80,9 +80,8 @@ def create_rule(value: object) -> Rule:
     if value is None:
         return BoolRule(True)
 
-    # Preserve cleanup-ads.py's bool-as-int behavior for existing rule files.
-    if isinstance(value, int):
-        return SizeRule(int(value))
+    if isinstance(value, int) and not isinstance(value, bool):
+        return SizeRule(value)
 
     if isinstance(value, str):
         name = _legacy_hash_name(value)

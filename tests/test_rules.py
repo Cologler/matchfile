@@ -11,8 +11,6 @@ from matchfile.rules import AllRule, AnyRule, BoolRule, HashRule, Rule, SizeRule
         (None, BoolRule(True)),
         (3, SizeRule(3)),
         (-1, SizeRule(-1)),
-        (True, SizeRule(1)),
-        (False, SizeRule(0)),
         ([], AnyRule(())),
         ({}, AllRule(())),
         ({'size': 3}, AllRule((SizeRule(3),))),
@@ -113,13 +111,13 @@ def test_invalid_hash_parameter_type(name: str, parameter: object) -> None:
         create_rule({name: parameter})
 
 
-@pytest.mark.parametrize('parameter', [3.0, (), b'digest', set()])
+@pytest.mark.parametrize('parameter', [True, False, 3.0, (), b'digest', set()])
 def test_unsupported_parameter_type(parameter: object) -> None:
     with pytest.raises(ValueError, match='Unsupported rule parameter type'):
         create_rule(parameter)
 
 
-@pytest.mark.parametrize('parameter', [[None, 3.0], [None, {'size': '3'}], [[{'sha1': None}]]])
+@pytest.mark.parametrize('parameter', [[None, True], [[False]], [None, 3.0], [None, {'size': '3'}], [[{'sha1': None}]]])
 def test_nested_invalid_parameter_type(parameter: object) -> None:
     with pytest.raises(ValueError):
         create_rule(parameter)

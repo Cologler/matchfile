@@ -202,6 +202,9 @@ def test_delete_errors_do_not_stop_later_files(
         ('g' * 64, 'expects exactly 64 hexadecimal characters'),
         ([None, {'sha256': 'g' * 64}], 'expects exactly 64 hexadecimal characters'),
         (3.0, 'Unsupported rule parameter type'),
+        (True, 'Unsupported rule parameter type'),
+        (False, 'Unsupported rule parameter type'),
+        ([None, False], 'Unsupported rule parameter type'),
         ([None, {'unknown': None}], 'Unknown rule name'),
     ],
 )
@@ -488,7 +491,9 @@ def test_delete_failure_is_reported(tmp_path: Path) -> None:
     assert path.read_bytes() == b'abc'
 
 
-@pytest.mark.parametrize('parameter', [{'unknown': None}, {'sha1': 'a' * 32}, {'md5': 'g' * 32}, [None, 'g' * 64]])
+@pytest.mark.parametrize(
+    'parameter', [False, {'unknown': None}, {'sha1': 'a' * 32}, {'md5': 'g' * 32}, [None, 'g' * 64]]
+)
 def test_delete_validates_all_configs_first(tmp_path: Path, parameter: object) -> None:
     path = tmp_path / 'sample.txt'
     path.write_bytes(b'abc')
