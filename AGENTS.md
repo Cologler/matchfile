@@ -10,6 +10,24 @@
   configuration in `pyproject.toml`.
 - Use Typer for the CLI and pytest for tests. Manage dependencies through uv.
 
+## Architecture Notes
+
+- **Ownership and location:** `.agents/ARCHITECTURE.md` is owned and maintained
+  solely by coding agents; humans do not manually maintain it. As a codebase
+  grows, agents may split details into `.agents/architecture/` while keeping
+  `.agents/ARCHITECTURE.md` as the entry point.
+- **Content:** Record the codebase map (entry points, module responsibilities,
+  and key flows), architectural boundaries and invariants, and design rationale
+  explaining why decisions were made rather than restating what the code already
+  shows.
+- **Maintenance:** Read `.agents/ARCHITECTURE.md` when orienting in the
+  repository, and freely create, update, reorganize, or prune it as the codebase
+  evolves. Update or remove stale entries when structure, invariants, or design
+  decisions change so it reflects the current codebase.
+- **Version control:** Commit `.agents/ARCHITECTURE.md` (and any files under
+  `.agents/architecture/`) to the repository so it is versioned and shared
+  across sessions; do not add it to `.gitignore`.
+
 ## Python Preferences
 
 - **Scope and precedence:** Treat these as personal preferences adapted to this
