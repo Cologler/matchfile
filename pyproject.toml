@@ -1,0 +1,51 @@
+[project]
+name = "matchfile"
+dynamic = ["version"]
+readme = "README.md"
+requires-python = ">=3.15"
+dependencies = [
+    "typer",
+]
+
+[project.scripts]
+matchfile = "matchfile.cli:app"
+
+[build-system]
+requires = ["hatchling", "uv-dynamic-versioning"]
+build-backend = "hatchling.build"
+
+[tool.hatch.version]
+source = "uv-dynamic-versioning"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/matchfile"]
+
+[tool.uv]
+cache-keys = [
+    { file = "pyproject.toml" },
+    { git = { commit = true, tags = true } },
+]
+
+[tool.pyright]
+reportDeprecated = "warning"
+
+[tool.ruff]
+line-length = 120
+indent-width = 4
+
+[tool.ruff.lint]
+extend-select = [
+    "I", # isort
+    "ANN", # flake8-annotations
+]
+
+[tool.ruff.format]
+quote-style = "single"
+indent-style = "space"
+line-ending = "native"
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+    "ruff>=0.17.6",
+]

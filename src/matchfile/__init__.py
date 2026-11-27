@@ -1,0 +1,1 @@
+"""The matchfile CLI package."""
